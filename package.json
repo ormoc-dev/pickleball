@@ -1,0 +1,11 @@
+{
+  "name": "pickle-court",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Pickle Court — static 3D pickleball game",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs && node scripts/stamp-build.mjs",
+    "stamp-build": "node scripts/stamp-build.mjs"
+  }
+}

@@ -16,17 +16,26 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Pickle Court" />
     <script>
+      // Root on Vercel; /gamedev/gamedev/ on XAMPP localhost
       (function () {
         var path = location.pathname.replace(/\/index\.html$/i, "");
-        if (!path.endsWith("/")) path += "/";
+        var base = "/";
+        if (path === "/gamedev/gamedev" || path.indexOf("/gamedev/gamedev/") === 0) {
+          base = "/gamedev/gamedev/";
+        } else if (path === "/gamedev" || path.indexOf("/gamedev/") === 0) {
+          base = "/gamedev/";
+        } else if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
+          if (!path.endsWith("/")) path += "/";
+          base = path;
+        }
         var b = document.createElement("base");
-        b.href = path;
+        b.href = base;
         document.head.prepend(b);
       })();
     </script>
     <link rel="icon" type="image/png" href="public/icons/icon-192.png" />
     <link rel="apple-touch-icon" href="public/icons/apple-touch-icon.png" />
-    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="manifest" href="manifest.webmanifest?v=1" />
     <script>
       window.__pwaPrompt = null;
       window.addEventListener("beforeinstallprompt", function (event) {
@@ -35,7 +44,7 @@
         window.dispatchEvent(new Event("pwa-ready"));
       });
     </script>
-    <link rel="stylesheet" href="src/styles/main.css" />
+    <link rel="stylesheet" href="src/styles/main.css?v=1" />
     <script type="importmap">
       {
         "imports": {
@@ -215,6 +224,6 @@
       </div>
     </div>
 
-    <script type="module" src="src/main.js"></script>
+    <script type="module" src="src/main.js?v=1"></script>
   </body>
 </html>
