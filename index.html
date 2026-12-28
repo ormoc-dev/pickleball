@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#0b1c18" />
+    <meta
+      name="description"
+      content="Pickle Court — a 3D pickleball game you can play in the browser."
+    />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Pickle Court" />
+    <script>
+      (function () {
+        var path = location.pathname.replace(/\/index\.html$/i, "");
+        if (!path.endsWith("/")) path += "/";
+        var b = document.createElement("base");
+        b.href = path;
+        document.head.prepend(b);
+      })();
+    </script>
+    <link rel="icon" type="image/png" href="public/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="public/icons/apple-touch-icon.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <script>
+      window.__pwaPrompt = null;
+      window.addEventListener("beforeinstallprompt", function (event) {
+        event.preventDefault();
+        window.__pwaPrompt = event;
+        window.dispatchEvent(new Event("pwa-ready"));
+      });
+    </script>
+    <link rel="stylesheet" href="src/styles/main.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three.module.js"
+        }
+      }
+    </script>
+    <title>Pickle Court</title>
+  </head>
+  <body class="is-lobby">
+    <canvas id="game-canvas" aria-label="3D pickleball court" tabindex="0"></canvas>
+
+    <div id="hud" class="hud" hidden>
+      <div class="hud-top">
+        <div class="scoreboard" id="scoreboard">
+          <div class="score-side score-you">
+            <p id="you-role" class="score-role">You</p>
+            <div class="score-line">
+              <p id="you-name" class="score-name">Player</p>
+              <p id="you-points" class="score-points">0</p>
+            </div>
+          </div>
+          <p class="score-dash">–</p>
+          <div class="score-side score-rival">
+            <p id="rival-role" class="score-role">CPU</p>
+            <div class="score-line">
+              <p id="rival-points" class="score-points">0</p>
+              <p id="rival-name" class="score-name">CPU</p>
+            </div>
+          </div>
+        </div>
+        <p id="score" class="score" hidden>You 0 · CPU 0</p>
+      </div>
+      <div class="hud-tools">
+        <div id="view-switch" class="view-switch">
+          <button type="button" data-view="back">Back</button>
+          <button type="button" data-view="front">Front</button>
+          <button type="button" data-view="side">Side</button>
+        </div>
+        <button id="sound-btn-hud" class="sound-btn" type="button">Sound on</button>
+        <button id="settings-btn-hud" class="settings-btn" type="button">Settings</button>
+      </div>
+      <p id="status" class="status">Find a match to start</p>
+      <p id="skill" class="skill">Smash ready</p>
+      <p id="hint" class="hint">WASD move · drag look · right click hit · Space jump · E smash · V view</p>
+    </div>
+
+    <div id="touch-controls" class="touch-controls" hidden>
+      <div id="joystick" class="joystick" aria-hidden="true">
+        <div id="joystick-knob" class="joystick-knob"></div>
+      </div>
+      <button id="hit-btn" class="hit-btn skill-btn" type="button">Hit</button>
+      <button id="jump-btn" class="jump-btn skill-btn" type="button">Jump</button>
+      <button id="smash-btn" class="smash-btn skill-btn" type="button">Smash</button>
+      <div id="look-pad" class="look-pad" aria-hidden="true"></div>
+    </div>
+
+    <div id="name-overlay" class="overlay name-overlay" hidden>
+      <form id="name-form" class="panel name-panel">
+        <p class="eyebrow">No account needed</p>
+        <h1>Name your character</h1>
+        <p class="lede">This name shows on the home screen and in matches.</p>
+        <label class="name-label" for="name-input">Character name</label>
+        <input
+          id="name-input"
+          class="name-input"
+          type="text"
+          maxlength="16"
+          autocomplete="nickname"
+          placeholder="Enter a name"
+          required
+        />
+        <p id="name-error" class="name-error" hidden>Enter a character name to continue.</p>
+        <button id="name-save-btn" type="submit">Continue</button>
+      </form>
+    </div>
+
+    <div id="lobby" class="lobby" hidden>
+      <div class="lobby-top">
+        <button id="profile-chip" class="profile-chip" type="button">
+          <span id="profile-avatar" class="profile-avatar">PC</span>
+          <span class="profile-meta">
+            <span class="profile-kicker">Character</span>
+            <span id="profile-name" class="profile-name">Player</span>
+          </span>
+        </button>
+        <div class="lobby-top-actions">
+          <button id="settings-btn" class="settings-btn" type="button">Settings</button>
+          <button id="install-btn" class="install-btn" type="button">Install</button>
+          <button id="sound-btn" class="sound-btn" type="button">Sound on</button>
+          <p class="lobby-brand">Pickle Court</p>
+        </div>
+      </div>
+      <div id="install-hint" class="install-hint" hidden>
+        <p id="install-hint-text">Install Pickle Court for full-screen play.</p>
+        <button id="install-hint-close" class="ghost-btn" type="button">OK</button>
+      </div>
+      <div class="lobby-bottom">
+        <div class="lobby-mode">
+          <p class="eyebrow">Classic</p>
+          <p class="lobby-mode-copy">First to 11 · win by 2</p>
+        </div>
+        <button id="find-match-btn" class="find-match-btn" type="button">Find Match</button>
+      </div>
+    </div>
+
+    <div id="rename-overlay" class="overlay" hidden>
+      <form id="rename-form" class="panel name-panel">
+        <p class="eyebrow">Character</p>
+        <h1>Rename</h1>
+        <label class="name-label" for="rename-input">Character name</label>
+        <input
+          id="rename-input"
+          class="name-input"
+          type="text"
+          maxlength="16"
+          autocomplete="nickname"
+          required
+        />
+        <p id="rename-error" class="name-error" hidden>Enter a character name to continue.</p>
+        <div class="panel-actions">
+          <button id="rename-cancel-btn" class="ghost-btn" type="button">Cancel</button>
+          <button id="rename-save-btn" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="settings-overlay" class="overlay settings-overlay" hidden>
+      <div class="panel settings-panel">
+        <p class="eyebrow">Controls</p>
+        <h1>Settings</h1>
+        <label class="settings-row" for="button-size">
+          <span>Button size</span>
+          <input id="button-size" type="range" min="75" max="140" value="100" />
+        </label>
+        <label class="settings-row" for="button-opacity">
+          <span>Button opacity</span>
+          <input id="button-opacity" type="range" min="40" max="100" value="94" />
+        </label>
+        <div class="panel-actions settings-actions">
+          <button id="customize-btn" type="button">Move buttons</button>
+          <button id="reset-layout-btn" class="ghost-btn" type="button">Reset</button>
+        </div>
+        <button id="settings-close-btn" class="ghost-btn" type="button">Close</button>
+      </div>
+    </div>
+
+    <div id="edit-bar" class="edit-bar" hidden>
+      <p>Drag the stick and skill buttons to place them.</p>
+      <button id="edit-done-btn" type="button">Done</button>
+    </div>
+
+    <div id="rotate-hint" class="rotate-hint" hidden>
+      <p class="rotate-hint-kicker">Rotate phone</p>
+      <p class="rotate-hint-copy">Turn your phone sideways to play.</p>
+    </div>
+
+    <div id="search-overlay" class="overlay search-overlay" hidden>
+      <div class="panel">
+        <p class="eyebrow">Matchmaking</p>
+        <h1>Finding match…</h1>
+        <p class="lede" id="search-lede">Looking for another player online.</p>
+        <div class="search-pulse" aria-hidden="true"></div>
+        <button id="search-cancel-btn" class="ghost-btn" type="button">Cancel</button>
+      </div>
+    </div>
+
+    <div id="win-overlay" class="overlay" hidden>
+      <div class="panel">
+        <p class="eyebrow" id="win-eyebrow">Match over</p>
+        <h1 id="win-title">You win</h1>
+        <p class="lede" id="win-lede">Nice rally. Ready for another match?</p>
+        <div class="panel-actions">
+          <button id="home-btn" class="ghost-btn" type="button">Home</button>
+          <button id="again-btn" type="button">Play again</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="src/main.js"></script>
+  </body>
+</html>
