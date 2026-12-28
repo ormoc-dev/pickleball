@@ -1,4 +1,4 @@
-const CACHE = "pickle-court-v31";
+const CACHE = "pickle-court-v43";
 
 function basePath() {
   const path = self.location.pathname.replace(/\/sw\.js$/, "");
@@ -30,9 +30,16 @@ self.addEventListener("install", (event) => {
   const assets = [
     `${base}/`,
     `${base}/index.html`,
-    `${base}/src/styles/main.css`,
-    `${base}/src/main.js`,
+    `${base}/src/styles/main.css?v=7`,
+    `${base}/src/styles/club.css?v=2`,
+    `${base}/src/main.js?v=8`,
     `${base}/src/game.js`,
+    `${base}/src/athlete.js`,
+    `${base}/src/movement.js`,
+    `${base}/src/crowd.js`,
+    `${base}/src/trees.js`,
+    `${base}/src/traffic.js`,
+    `${base}/src/studio.js`,
     `${base}/src/court-env.js`,
     `${base}/src/mesh-merge.js`,
     `${base}/src/controls.js`,
@@ -40,14 +47,17 @@ self.addEventListener("install", (event) => {
     `${base}/src/netplay.js`,
     `${base}/src/matchmaking.js`,
     `${base}/src/pwa.js`,
-    `${base}/src/audio.js`,
+    `${base}/src/audio.js?v=7`,
     `${base}/src/touch-layout.js`,
     `${base}/vendor/three.module.js`,
     `${base}/vendor/three.core.js`,
-    `${base}/manifest.webmanifest`,
-    `${base}/public/icons/icon-192.png`,
-    `${base}/public/icons/icon-512.png`,
-    `${base}/public/icons/apple-touch-icon.png`,
+    `${base}/manifest.webmanifest?v=2`,
+    `${base}/public/icons/icon-192.png?v=2`,
+    `${base}/public/icons/icon-512.png?v=2`,
+    `${base}/public/icons/icon-maskable-512.png?v=2`,
+    `${base}/public/icons/apple-touch-icon.png?v=2`,
+    `${base}/public/icons/favicon.png?v=2`,
+    `${base}/public/bgmusic/xtremefreddy-game-music-loop-6-144641.mp3`,
   ];
 
   event.waitUntil(

@@ -1,8 +1,13 @@
-import { createPeerConnection, waitForChannel } from "./netplay.js";
+import { createPeerConnection, waitForChannel, wrapRelay } from "./netplay.js";
 
-const QUEUE_TOPIC = "picklecourt/gamedev/v1";
+const QUEUE_TOPIC = "picklecourt/gamedev/v2";
+const PRESENCE_TOPIC = `${QUEUE_TOPIC}/presence`;
+const HEARTBEAT_MS = 12000;
+const PRESENCE_TTL_MS = 3 * HEARTBEAT_MS;
 const SEARCH_MS = 8000;
-const CONNECT_MS = 6000;
+const CONNECT_MS = 8000;
+const RELAY_MS = 22000;
+const LIVE_MS = 8000;
 const MQTT_URLS = [
   "wss://broker.hivemq.com:8884/mqtt",
   "wss://test.mosquitto.org:8081/mqtt",
@@ -53,6 +58,181 @@ function concatBytes(parts) {
     offset += part.length;
   }
   return out;
+}
+
+// Presence uses its own clean MQTT session, independent of searches and relay traffic.
+function watchPresenceBroker(url, id, onStatus, onPresence) {
+  const topic = encodeMqttString(PRESENCE_TOPIC);
+  const connect = mqttPacket(0x10, concatBytes([
+    encodeMqttString("MQTT"), new Uint8Array([4, 2, 0, 90]), encodeMqttString(`pcp${id}`),
+  ]));
+  const subscribe = mqttPacket(0x82, concatBytes([new Uint8Array([0, 1]), topic, new Uint8Array([0])]));
+  // Non-retained QoS 0: a sign and a random session id, never a player profile.
+  const publish = (sign) => mqttPacket(0x30, concatBytes([topic, new TextEncoder().encode(sign + id)]));
+  const heartbeat = publish("+");
+  const decoder = new TextDecoder();
+  let socket = null;
+  let retryTimer, deadline, pulse;
+  let backoff = 2000;
+
+  function disconnect(leave) {
+    window.clearTimeout(retryTimer);
+    window.clearTimeout(deadline);
+    window.clearInterval(pulse);
+    const old = socket;
+    socket = null;
+    if (!old) return;
+    try {
+      if (leave && old.readyState === WebSocket.OPEN && pulse) old.send(publish("-"));
+    } catch {
+      // Missed departures expire on the receiving end.
+    }
+    pulse = null;
+    old.close();
+  }
+
+  function retry() {
+    disconnect(false);
+    retryTimer = window.setTimeout(open, backoff + Math.random() * 1000);
+    backoff = Math.min(backoff * 2, 60000);
+    onStatus(false);
+  }
+
+  function open() {
+    try {
+      socket = new WebSocket(url, "mqtt");
+    } catch {
+      retry();
+      return;
+    }
+    const ws = socket;
+    ws.binaryType = "arraybuffer";
+    deadline = window.setTimeout(retry, 10000);
+    const send = (packet) => {
+      if (ws !== socket) return;
+      if (ws.readyState !== WebSocket.OPEN) return retry();
+      try {
+        ws.send(packet);
+      } catch {
+        retry();
+      }
+    };
+    ws.addEventListener("open", () => send(connect));
+    const lost = () => { if (ws === socket) retry(); };
+    ws.addEventListener("error", lost);
+    ws.addEventListener("close", lost);
+
+    let expected = 0x20; // CONNACK, then SUBACK for packet id 1.
+    function receive(type, body) {
+      if (expected === 0x20) {
+        if (type !== expected || body.length !== 2 || body[0] || body[1]) return retry();
+        expected = 0x90;
+        send(subscribe);
+      } else if (type === 0x90 && expected === 0x90) {
+        if (body.length !== 3 || body[0] || body[1] !== 1 || body[2]) return retry();
+        expected = null;
+        pulse = window.setInterval(() => send(heartbeat), HEARTBEAT_MS);
+        send(heartbeat);
+      } else if (!expected && type === 0x30 && body.length === topic.length + 21) {
+        if (!topic.every((byte, i) => body[i] === byte)) return;
+        const message = decoder.decode(body.subarray(topic.length));
+        if (!/^[+-][0-9a-f]{20}$/.test(message)) return;
+        const peer = message.slice(1);
+        if (peer !== id) return onPresence(peer, message[0] === "+");
+        if (message[0] !== "+") return;
+        // Our echoed heartbeat proves both directions work, even on a half-open socket.
+        window.clearTimeout(deadline);
+        deadline = window.setTimeout(retry, PRESENCE_TTL_MS);
+        backoff = 2000;
+        onStatus(true);
+      }
+    }
+
+    // MQTT packets can be split or combined across WebSocket messages.
+    let pending = new Uint8Array();
+    ws.addEventListener("message", ({ data }) => {
+      if (ws !== socket) return;
+      const bytes = new Uint8Array(data);
+      pending = pending.length ? concatBytes([pending, bytes]) : bytes;
+      while (pending.length && ws === socket) {
+        let offset = 1;
+        let length = 0;
+        let byte;
+        do {
+          if (offset > 4) return retry();
+          if (offset === pending.length) return;
+          byte = pending[offset];
+          length += (byte & 127) * 128 ** (offset - 1);
+          offset++;
+        } while (byte & 128);
+        const end = offset + length;
+        if (pending.length < end) {
+          if (pending.length > 4096) retry();
+          return;
+        }
+        const packet = pending.subarray(0, end);
+        pending = pending.subarray(end);
+        receive(packet[0], packet.subarray(offset));
+      }
+    });
+  }
+
+  open();
+  return () => disconnect(true);
+}
+
+export function watchOnlineCount(callback) {
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(10)), (n) => n.toString(16).padStart(2, "0")).join("");
+  const connected = new Set();
+  const peers = new Map();
+  let stops = [];
+  let previous;
+
+  function report() {
+    const count = connected.size ? peers.size + 1 : null;
+    if (count !== previous) {
+      previous = count;
+      callback(count);
+    }
+  }
+
+  function onPresence(peer, live) {
+    if (live) peers.set(peer, Date.now());
+    else peers.delete(peer);
+    report();
+  }
+
+  function start() {
+    if (stops.length) return;
+    report();
+    stops = MQTT_URLS.map((url) => watchPresenceBroker(url, id, (online) => {
+      if (online) connected.add(url);
+      else connected.delete(url);
+      if (!connected.size) peers.clear();
+      const cutoff = Date.now() - PRESENCE_TTL_MS;
+      for (const [peer, seen] of peers) {
+        if (seen <= cutoff) peers.delete(peer);
+      }
+      report();
+    }, onPresence));
+  }
+
+  function stop() {
+    for (const close of stops) close();
+    stops = [];
+    connected.clear();
+    peers.clear();
+    report();
+  }
+
+  window.addEventListener("pagehide", stop);
+  window.addEventListener("pageshow", start);
+  start();
+  return () => {
+    window.removeEventListener("pagehide", stop);
+    window.removeEventListener("pageshow", start);
+    stop();
+  };
 }
 
 function createMqttClient(url, clientId, onMessage) {
@@ -146,6 +326,7 @@ function createMqttClient(url, clientId, onMessage) {
             send(subscribePacket());
             pingTimer = window.setInterval(() => send(new Uint8Array([0xc0, 0])), 20000);
             resolve();
+            if (bytes.length > 4) decodePackets(bytes.subarray(4));
             return;
           }
           decodePackets(event.data);
@@ -225,6 +406,50 @@ function createSignalBus(selfId, onMessage) {
   };
 }
 
+function closePeer(pc) {
+  try {
+    pc?.close();
+  } catch {
+    /* ignore */
+  }
+}
+
+function attachBusClose(net, bus) {
+  const originalClose = net.close.bind(net);
+  net.close = () => {
+    originalClose();
+    try {
+      bus.close();
+    } catch {
+      /* ignore */
+    }
+  };
+  return net;
+}
+
+async function waitForPeerLive(bus, selfId, peerId, timeoutMs) {
+  return new Promise((resolve) => {
+    let pulse = 0;
+    const timer = window.setTimeout(() => {
+      window.clearInterval(pulse);
+      bus._liveSignal = null;
+      resolve(false);
+    }, timeoutMs);
+    bus._liveSignal = (message) => {
+      if (message?.t === "rtc-live" && message.from === peerId && message.to === selfId) {
+        window.clearTimeout(timer);
+        window.clearInterval(pulse);
+        bus._liveSignal = null;
+        resolve(true);
+      }
+    };
+    const announce = () => bus.publish({ t: "rtc-live", to: peerId });
+    announce();
+    pulse = window.setInterval(announce, 300);
+    bus._flushInbox?.();
+  });
+}
+
 async function connectAsHost(bus, selfId, selfName, peer) {
   const pc = createPeerConnection();
   const channel = pc.createDataChannel("match", { ordered: true });
@@ -257,26 +482,34 @@ async function connectAsHost(bus, selfId, selfName, peer) {
   });
   bus._flushInbox?.();
 
-  const answer = await answered;
-  await pc.setRemoteDescription(answer.sdp);
-  for (const candidate of pendingIce) {
-    try {
-      await pc.addIceCandidate(candidate);
-    } catch {
-      /* late candidates can fail after close */
-    }
-  }
-  bus._hostReady = async (message) => {
-    if (message.t === "ice" && message.from === peer.id && message.to === selfId) {
+  try {
+    const answer = await answered;
+    await pc.setRemoteDescription(answer.sdp);
+    for (const candidate of pendingIce) {
       try {
-        await pc.addIceCandidate(message.candidate);
+        await pc.addIceCandidate(candidate);
       } catch {
-        /* ignore */
+        /* late candidates can fail after close */
       }
     }
-  };
-  const net = await waitForChannel(pc, channel, CONNECT_MS);
-  return { role: "host", opponentName: peer.name, net };
+    bus._hostReady = async (message) => {
+      if (message.t === "ice" && message.from === peer.id && message.to === selfId) {
+        try {
+          await pc.addIceCandidate(message.candidate);
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+    const net = await waitForChannel(pc, channel, CONNECT_MS);
+    bus.publish({ t: "rtc-live", to: peer.id });
+    return { role: "host", opponentName: peer.name, net, pc };
+  } catch (error) {
+    closePeer(pc);
+    bus._hostSignal = null;
+    bus._hostReady = null;
+    throw error;
+  }
 }
 
 async function connectAsGuest(bus, selfId, selfName, offerMsg) {
@@ -308,28 +541,92 @@ async function connectAsGuest(bus, selfId, selfName, offerMsg) {
     }
   };
   bus._flushInbox?.();
-  await pc.setRemoteDescription(offerMsg.sdp);
-  for (const candidate of pendingIce) {
-    try {
-      await pc.addIceCandidate(candidate);
-    } catch {
-      /* ignore */
+  try {
+    await pc.setRemoteDescription(offerMsg.sdp);
+    for (const candidate of pendingIce) {
+      try {
+        await pc.addIceCandidate(candidate);
+      } catch {
+        /* ignore */
+      }
     }
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    bus.publish({
+      t: "answer",
+      to: offerMsg.from,
+      name: selfName,
+      sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp },
+    });
+    const dataChannel = await Promise.race([
+      channelReady,
+      new Promise((_, reject) => window.setTimeout(() => reject(new Error("No data channel")), CONNECT_MS)),
+    ]);
+    const net = await waitForChannel(pc, dataChannel, CONNECT_MS);
+    bus.publish({ t: "rtc-live", to: offerMsg.from });
+    return { role: "guest", opponentName: offerMsg.name || "Rival", net, pc };
+  } catch (error) {
+    closePeer(pc);
+    bus._guestReady = null;
+    throw error;
   }
-  const answer = await pc.createAnswer();
-  await pc.setLocalDescription(answer);
-  bus.publish({
-    t: "answer",
-    to: offerMsg.from,
-    name: selfName,
-    sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp },
+}
+
+async function connectViaRelay(bus, selfId, selfName, peer, asHost) {
+  const linked = await new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error("Relay timeout")), RELAY_MS);
+    let pulse = 0;
+    function finish(message) {
+      window.clearTimeout(timer);
+      window.clearInterval(pulse);
+      bus._linkSignal = null;
+      resolve(message);
+    }
+    bus._linkSignal = (message) => {
+      if (!message || message.from !== peer.id || message.to !== selfId) return;
+      if (asHost && message.t === "relay-ok") finish(message);
+      if (!asHost && message.t === "relay-open") {
+        bus.publish({ t: "relay-ok", to: peer.id, name: selfName });
+        finish(message);
+      }
+    };
+    bus._flushInbox?.();
+    if (asHost) {
+      const announce = () => bus.publish({ t: "relay-open", to: peer.id, name: selfName });
+      announce();
+      pulse = window.setInterval(announce, 400);
+    }
   });
-  const dataChannel = await Promise.race([
-    channelReady,
-    new Promise((_, reject) => window.setTimeout(() => reject(new Error("No data channel")), CONNECT_MS)),
-  ]);
-  const net = await waitForChannel(pc, dataChannel, CONNECT_MS);
-  return { role: "guest", opponentName: offerMsg.name || "Rival", net };
+  const net = wrapRelay(bus, selfId, peer.id);
+  return {
+    role: asHost ? "host" : "guest",
+    opponentName: linked.name || peer.name || "Rival",
+    net,
+  };
+}
+
+async function connectFoundPeer(bus, selfId, selfName, peer, offerMsg, onStatus) {
+  const asHost = !offerMsg;
+  onStatus?.(`Found ${peer.name || "Rival"}. Connecting…`);
+  let rtc = null;
+  try {
+    rtc = asHost
+      ? await connectAsHost(bus, selfId, selfName, peer)
+      : await connectAsGuest(bus, selfId, selfName, offerMsg);
+    const live = await waitForPeerLive(bus, selfId, peer.id, LIVE_MS);
+    if (live) {
+      attachBusClose(rtc.net, bus);
+      return { role: rtc.role, opponentName: rtc.opponentName, net: rtc.net };
+    }
+  } catch (error) {
+    console.warn("Direct match connection failed, using online relay", error);
+  }
+  closePeer(rtc?.pc);
+  bus._hostSignal = null;
+  bus._hostReady = null;
+  bus._guestReady = null;
+  onStatus?.(`Found ${peer.name || "Rival"}. Linking match…`);
+  return connectViaRelay(bus, selfId, selfName, peer, asHost);
 }
 
 export function cancelFindMatch() {
@@ -349,10 +646,33 @@ export async function findMatch({ name, onStatus } = {}) {
   let bus = null;
 
   function deliverSignal(message) {
-    if (bus?._hostSignal) bus._hostSignal(message);
-    if (bus?._hostReady) bus._hostReady(message);
-    if (bus?._guestReady) bus._guestReady(message);
-    if (!bus?._hostSignal && !bus?._guestReady) signalInbox.push(message);
+    if (!message || message.t === "hello") return;
+    let delivered = false;
+    if (bus?._hostSignal) {
+      bus._hostSignal(message);
+      delivered = true;
+    }
+    if (bus?._hostReady) {
+      bus._hostReady(message);
+      delivered = true;
+    }
+    if (bus?._guestReady) {
+      bus._guestReady(message);
+      delivered = true;
+    }
+    if (bus?._linkSignal) {
+      bus._linkSignal(message);
+      delivered = true;
+    }
+    if (bus?._liveSignal) {
+      bus._liveSignal(message);
+      delivered = true;
+    }
+    if (bus?._relay) {
+      bus._relay(message);
+      delivered = true;
+    }
+    if (!delivered) signalInbox.push(message);
   }
 
   function flushInbox() {
@@ -369,27 +689,68 @@ export async function findMatch({ name, onStatus } = {}) {
   try {
     onStatus?.("Looking for another player online.");
     bus = createSignalBus(selfId, async (message) => {
-      if (search.cancelled || pairing) {
+      if (search.cancelled) return;
+      if (pairing) {
         deliverSignal(message);
         flushInbox();
         return;
       }
       if (message.t === "hello") {
         peers.set(message.from, { id: message.from, name: message.name || "Rival", at: Date.now() });
+        return;
       }
-      if (message.t === "bye") peers.delete(message.from);
+      if (message.t === "bye") {
+        peers.delete(message.from);
+        return;
+      }
+      if (
+        message.t === "ice" ||
+        message.t === "answer" ||
+        message.t === "relay-ok" ||
+        message.t === "relay" ||
+        message.t === "rtc-live"
+      ) {
+        if (!message.to || message.to === selfId) signalInbox.push(message);
+        return;
+      }
       if (message.t === "offer" && message.to === selfId) {
         pairing = true;
-        pairDeadline = Date.now() + CONNECT_MS * 2;
-        onStatus?.(`Found ${message.name || "Rival"}. Connecting…`);
+        pairDeadline = Date.now() + CONNECT_MS * 2 + RELAY_MS + 8000;
         try {
-          const guestPromise = connectAsGuest(bus, selfId, selfName, message);
+          const guestPromise = connectFoundPeer(
+            bus,
+            selfId,
+            selfName,
+            { id: message.from, name: message.name || "Rival" },
+            message,
+            onStatus
+          );
           flushInbox();
-          const result = await guestPromise;
-          search.result = result;
+          search.result = await guestPromise;
         } catch (error) {
           console.warn("Guest match connection failed", error);
           pairing = false;
+          pairDeadline = 0;
+        }
+        return;
+      }
+      if (message.t === "relay-open" && message.to === selfId) {
+        pairing = true;
+        pairDeadline = Date.now() + RELAY_MS + 4000;
+        onStatus?.(`Found ${message.name || "Rival"}. Linking match…`);
+        try {
+          signalInbox.push(message);
+          search.result = await connectViaRelay(
+            bus,
+            selfId,
+            selfName,
+            { id: message.from, name: message.name || "Rival" },
+            false
+          );
+        } catch (error) {
+          console.warn("Guest relay connection failed", error);
+          pairing = false;
+          pairDeadline = 0;
         }
       }
     });
@@ -398,26 +759,26 @@ export async function findMatch({ name, onStatus } = {}) {
     await bus.connect();
 
     const started = Date.now();
+    let sawPeerAt = 0;
     while (!search.cancelled) {
       const now = Date.now();
-      if (!pairing && now - started >= SEARCH_MS) break;
+      const waiting = [...peers.values()].filter((peer) => now - peer.at < 2500);
+      if (waiting.length) sawPeerAt = now;
+      if (!pairing && now - started >= SEARCH_MS && (!sawPeerAt || now - sawPeerAt > 4000)) break;
+      if (!pairing && now - started >= SEARCH_MS + 10000) break;
       if (pairing && pairDeadline && now > pairDeadline && !search.result) break;
       bus.publish({ t: "hello", name: selfName });
       if (search.result) {
-        bus.publish({ t: "bye" });
         return finish(search.result);
       }
       if (!pairing) {
-        const waiting = [...peers.values()].filter((peer) => now - peer.at < 2500);
         waiting.sort((a, b) => a.id.localeCompare(b.id));
         const partner = waiting[0];
         if (partner && selfId < partner.id) {
           pairing = true;
-          pairDeadline = Date.now() + CONNECT_MS * 2;
-          onStatus?.(`Found ${partner.name}. Connecting…`);
+          pairDeadline = Date.now() + CONNECT_MS * 2 + RELAY_MS + 8000;
           try {
-            const result = await connectAsHost(bus, selfId, selfName, partner);
-            bus.publish({ t: "bye" });
+            const result = await connectFoundPeer(bus, selfId, selfName, partner, null, onStatus);
             return finish(result);
           } catch (error) {
             console.warn("Host match connection failed", error);
@@ -432,7 +793,6 @@ export async function findMatch({ name, onStatus } = {}) {
     }
 
     if (search.result) {
-      bus.publish({ t: "bye" });
       return finish(search.result);
     }
     bus.publish({ t: "bye" });

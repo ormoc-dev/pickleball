@@ -1,40 +1,68 @@
 import * as THREE from "three";
+import { createAthlete } from "./athlete.js";
+import { athleteOutfit, normalizeLook } from "./profile.js";
+import { addGrassTufts, addParkGround, createGrassTexture } from "./court-env.js";
+import { createCrowd } from "./crowd.js";
+import { createTrees } from "./trees.js";
+import { createTraffic } from "./traffic.js";
+import { mergeSimple } from "./mesh-merge.js";
 import {
-  addGrassTufts,
-  addParkGround,
-  addRealisticTrees,
-  createCourtLife,
-  createGrassTexture,
-} from "./court-env.js";
-import { mergeColored, mergeSimple, VERTEX_LAMBERT } from "./mesh-merge.js";
-import { sfx } from "./audio.js";
+  PLAYER_SPEED, SWING_TIME, SMASH_TIME, moveAthlete, poseAthlete, resetMovement, trackPlay,
+} from "./movement.js";
+import { sfx } from "./audio.js?v=7";
 
 const COURT_W = 6.1;
 const COURT_L = 13.41;
 const HALF_L = COURT_L / 2;
 const KITCHEN = 2.13;
 const NET_H = 0.88;
-const BALL_R = 0.2;
+const BALL_R = 0.095;
 const GRAVITY = -13.5;
-const PLAYER_SPEED = 5.4;
-const CPU_SPEED = 4.5;
+const CPU_LEVELS = {
+  easy: {
+    label: "Easy",
+    speed: 3.15,
+    missChance: 0.3,
+    reaction: 0.34,
+    aimJitter: 1.05,
+    smashChance: 0.04,
+    serveDelay: 0.95,
+  },
+  hard: {
+    label: "Hard",
+    speed: 4.55,
+    missChance: 0.1,
+    reaction: 0.19,
+    aimJitter: 0.42,
+    smashChance: 0.22,
+    serveDelay: 0.7,
+  },
+  pro: {
+    label: "Pro",
+    speed: 5.45,
+    missChance: 0.025,
+    reaction: 0.1,
+    aimJitter: 0.16,
+    smashChance: 0.42,
+    serveDelay: 0.48,
+  },
+};
 const HIT_RANGE = 1.18;
 const SMASH_RANGE = 1.32;
 const WIN_SCORE = 11;
-const JUMP_SPEED = 5.4;
+const JUMP_SPEED = 4;
 const PLAYER_GRAVITY = -16;
 const SMASH_COOLDOWN = 2.2;
 const HIT_BUFFER = 0.28;
 const SMASH_BUFFER = 0.36;
-const SWING_TIME = 0.5;
-const SMASH_TIME = 0.62;
 
 const LOW_POWER =
   window.matchMedia("(max-width: 900px)").matches ||
   window.matchMedia("(pointer: coarse)").matches ||
   (navigator.hardwareConcurrency || 8) <= 4;
 
-export function createGame({ canvas, controls, onScore, onStatus, onSkill, onView, onWin, onOpponent }) {
+export function createGame({ canvas, controls, appearance, onRoles, onScore, onStatus, onSkill, onView, onWin, onOpponent }) {
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: !LOW_POWER,
@@ -52,7 +80,8 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x8ec4de);
-  if (!LOW_POWER) scene.fog = new THREE.Fog(0xb7d4e4, 34, 96);
+  const matchFog = new THREE.Fog(0xb7d4e4, 20, 62);
+  const lobbyFog = new THREE.Fog(0xb2d6d4, 7, 41);
 
   const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 120);
   const player = {
@@ -66,9 +95,6 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     swing: 0,
     smash: 0,
     smashCooldown: 0,
-    walkTime: 0,
-    moving: false,
-    moveX: 0,
   };
   const cpu = {
     x: 0,
@@ -81,82 +107,107 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     swing: 0,
     smash: 0,
     smashCooldown: 0,
-    walkTime: 0,
-    moving: false,
-    moveX: 0,
   };
+  resetMovement(player);
+  resetMovement(cpu);
 
-  const you = createHuman({
-    jersey: 0x1f8f92,
-    shorts: 0xf3f0e6,
-    accent: 0xd6e85c,
-    skin: 0xe0b089,
-    hair: 0x2a2118,
-    visor: true,
-  });
-  const rival = createHuman({
-    jersey: 0xc4513a,
-    shorts: 0x1d2a44,
-    accent: 0xf0b429,
-    skin: 0xc68642,
-    hair: 0x1a120c,
-    headband: true,
-  });
+  let look = normalizeLook(appearance);
+  let preview = null;
+  let lastServer = null;
+  let receivedLook = false;
+  const botLook = normalizeLook({ gender: "female", skin: 2, hair: 3, color: 1, face: 1, top: 1 });
+  let you = createAthlete(athleteOutfit(look));
+  let rival = createAthlete(athleteOutfit(botLook));
   scene.add(you.group, rival.group);
   const youPlate = createNameplate("Player");
   const rivalPlate = createNameplate("CPU");
   you.group.add(youPlate.sprite);
   rival.group.add(rivalPlate.sprite);
 
-  scene.add(new THREE.HemisphereLight(0xd7eeff, 0x4d6a3c, 0.72));
+  function replaceAthlete(previous, next, plate) {
+    const athlete = createAthlete(athleteOutfit(next));
+    athlete.group.add(plate.sprite);
+    scene.remove(previous.group);
+    previous.dispose();
+    scene.add(athlete.group);
+    return athlete;
+  }
+
+  scene.add(new THREE.HemisphereLight(0xe3f4ff, 0x9dafa0, 1.18));
   scene.add(new THREE.AmbientLight(0xfff4df, 0.18));
-  const sun = new THREE.DirectionalLight(0xffe2b0, 1.55);
+  const sun = new THREE.DirectionalLight(0xffecd0, 2.08);
   sun.position.set(14, 22, 9);
   sun.castShadow = !LOW_POWER;
   sun.shadow.mapSize.set(LOW_POWER ? 512 : 1024, LOW_POWER ? 512 : 1024);
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 60;
-  sun.shadow.camera.left = -22;
-  sun.shadow.camera.right = 22;
-  sun.shadow.camera.top = 22;
-  sun.shadow.camera.bottom = -22;
+  sun.shadow.camera.left = -11;
+  sun.shadow.camera.right = 11;
+  sun.shadow.camera.top = 11;
+  sun.shadow.camera.bottom = -11;
   sun.shadow.bias = -0.00025;
+  sun.shadow.normalBias = 0.016;
   scene.add(sun);
 
-  const courtLife = buildCourt(scene);
+  buildCourt(scene);
+  const updateTrees = createTrees(scene, LOW_POWER);
+  const updateTraffic = createTraffic(scene, LOW_POWER);
+  const crowd = createCrowd(scene, COURT_W, HALF_L, LOW_POWER);
+  let parkTime = 0;
 
   const ballMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(BALL_R, 18, 14),
+    new THREE.SphereGeometry(BALL_R, 24, 16),
     new THREE.MeshStandardMaterial({
-      color: 0xf4ff6a,
-      emissive: 0xc6d63a,
-      emissiveIntensity: 0.55,
-      roughness: 0.35,
+      map: pickleballTexture(),
+      color: 0xeaff38,
+      emissive: 0xb5c920,
+      emissiveIntensity: 0.23,
+      roughness: 0.52,
     })
   );
   ballMesh.castShadow = true;
   scene.add(ballMesh);
 
   const ballMarker = new THREE.Mesh(
-    new THREE.RingGeometry(0.22, 0.32, 24),
+    new THREE.RingGeometry(0.117, 0.143, 32),
     new THREE.MeshBasicMaterial({
       color: 0xf4ff6a,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.55,
+      depthWrite: false,
       side: THREE.DoubleSide,
     })
   );
   ballMarker.rotation.x = -Math.PI / 2;
   scene.add(ballMarker);
 
+  const contactMap = shadowTexture();
+  function contactShadow(size) {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size),
+      new THREE.MeshBasicMaterial({ map: contactMap, transparent: true, depthWrite: false }));
+    mesh.rotation.x = -Math.PI / 2;
+    scene.add(mesh);
+    return mesh;
+  }
+  const nearShadow = contactShadow(1.18);
+  const farShadow = contactShadow(1.18);
+  const ballShadow = contactShadow(0.36);
+  const bounceMark = new THREE.Mesh(new THREE.RingGeometry(0.88, 1, 32),
+    new THREE.MeshBasicMaterial({ color: 0xf8ffba, transparent: true, depthWrite: false }));
+  bounceMark.rotation.x = -Math.PI / 2;
+  bounceMark.visible = false;
+  scene.add(bounceMark);
+  let bounceTime = 0;
+
   const ball = { x: 0, y: 1, z: 4.6, vx: 0, vy: 0, vz: 0 };
   const smashTrail = [];
   for (let i = 0; i < 7; i += 1) {
     const ghost = new THREE.Mesh(
-      new THREE.SphereGeometry(BALL_R * (1.25 - i * 0.09), 10, 8),
+      new THREE.SphereGeometry(BALL_R * (0.96 - i * 0.11), 10, 8),
       new THREE.MeshBasicMaterial({
         color: 0xfff1a8,
         transparent: true,
+        depthWrite: false,
         opacity: 0,
       })
     );
@@ -165,10 +216,11 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     smashTrail.push(ghost);
   }
   const smashBurst = new THREE.Mesh(
-    new THREE.RingGeometry(0.18, 0.42, 20),
+    new THREE.RingGeometry(0.16, 0.18, 32),
     new THREE.MeshBasicMaterial({
       color: 0xffe08a,
       transparent: true,
+      depthWrite: false,
       opacity: 0,
       side: THREE.DoubleSide,
     })
@@ -184,21 +236,22 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
   let serving = "you";
   let phase = "serve";
   let lastHitter = null;
-  let bounceSide = null;
+  let shotCount = 0;
   let bounceCount = 0;
   let rallyLive = false;
   let cpuSwingTimer = 0;
+  let cpuMissed = false;
   let pointTimer = 0;
+  let pointScored = false;
+  let pointReason = "";
   let viewMode = "back";
   const viewOrder = ["back", "front", "side"];
-  let swingBuffer = 0;
-  let smashBuffer = 0;
-  let lastPlayerSide = 1;
   let smashFx = 0;
   let camShake = 0;
   const trailPoints = [];
   let sceneMode = "lobby";
   let matchKind = "cpu";
+  let cpuLevel = CPU_LEVELS.hard;
   let netRole = null;
   let net = null;
   let opponentName = "CPU";
@@ -214,9 +267,13 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     yaw: 0,
     pitch: 0,
   };
-  let remoteSwingBuffer = 0;
-  let remoteSmashBuffer = 0;
   let snapSendTimer = 0;
+  let inputSendTimer = 0;
+  let pendingGuestSwing = false;
+  let pendingGuestJump = false;
+  let pendingGuestSmash = false;
+  let pendingGuestYaw = 0;
+  let pendingGuestPitch = 0;
   let disconnectHandled = false;
 
   function viewSize() {
@@ -250,9 +307,20 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
 
   function resize() {
     const { width, height } = viewSize();
-    const portrait = height > width;
+    camera.clearViewOffset();
     camera.aspect = width / height;
-    camera.fov = portrait ? 70 : 55;
+    camera.fov = height > width ? 70 : 55;
+    if (preview && preview.width && preview.height) {
+      // Shift the projection, not the athlete, to center the model beside the editor.
+      const { x, y, width: w, height: h, portrait } = preview;
+      const top = y === 0 && h < height ? 44 : 6;
+      const bottom = 64;
+      const available = Math.max(40, Math.min(h - top - bottom, w * 1.25));
+      const distance = portrait ? 1.45 : 3.35;
+      const span = portrait ? 0.76 : 2.25;
+      camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(span * height / (2 * distance * available)));
+      camera.setViewOffset(width, height, (width - w) / 2 - x, (height - h - top + bottom) / 2 - y, width, height);
+    }
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height, false);
@@ -267,108 +335,145 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     onStatus(text);
   }
 
-  function resetBallForServe() {
-    rallyLive = false;
-    lastHitter = null;
-    bounceSide = null;
-    bounceCount = 0;
-    ball.vx = 0;
-    ball.vy = 0;
-    ball.vz = 0;
-    if (serving === "you") {
-      player.x = 0.8;
-      player.z = 5.6;
-      ball.x = player.x + 0.38;
-      ball.y = 1.05;
-      ball.z = player.z - 0.35;
-      setStatus(controls.isTouch ? "Your serve · tap Hit" : "Your serve · right click to hit");
-    } else {
-      cpu.x = -0.8;
-      cpu.z = -5.6;
-      ball.x = cpu.x;
-      ball.y = 1.05;
-      ball.z = cpu.z + 0.55;
-      cpuSwingTimer = 0.7;
-      setStatus(matchKind === "online" ? `${opponentName} serve` : "CPU serve");
-    }
-    phase = "serve";
+  function otherSide(who) {
+    return who === "you" ? "cpu" : "you";
   }
 
-  function shotAim(from, smash = false) {
-    const speed = smash ? 12.4 : from === "you" ? 7.1 : 6.9;
-    const targetZ = from === "you" ? -4.8 : 4.8;
-    const flight = Math.max(0.55, Math.abs(targetZ - ball.z) / speed);
-    let targetX;
-    if (from === "you") {
-      const contact = ball.x - player.x;
-      let side = 0;
-      if (Math.abs(player.moveX) > 0.2) {
-        side = Math.sign(player.moveX);
-        if (side > 0 && player.x > 2.15) side = -1;
-        if (side < 0 && player.x < -2.15) side = 1;
-      } else if (Math.abs(player.yaw) > 0.12) side = Math.sign(player.yaw);
-      else if (phase === "rally" && Math.abs(contact) > 0.18) side = Math.sign(contact);
-      else side = -lastPlayerSide;
-      lastPlayerSide = side;
-      const width = 1.75 + Math.min(0.55, Math.abs(player.moveX) * 0.45 + Math.abs(contact) * 0.35);
-      targetX = side * width + player.yaw * 0.55;
-    } else if (matchKind === "online") {
-      const contact = ball.x - cpu.x;
-      let side = 0;
-      if (Math.abs(cpu.moveX) > 0.2) {
-        side = Math.sign(cpu.moveX);
-        if (side > 0 && cpu.x > 2.15) side = -1;
-        if (side < 0 && cpu.x < -2.15) side = 1;
-      } else if (Math.abs(cpu.yaw) > 0.12) side = Math.sign(-cpu.yaw);
-      else if (phase === "rally" && Math.abs(contact) > 0.18) side = Math.sign(contact);
-      else side = lastPlayerSide;
-      const width = 1.75 + Math.min(0.55, Math.abs(cpu.moveX) * 0.45 + Math.abs(contact) * 0.35);
-      targetX = side * width - cpu.yaw * 0.55;
-    } else {
-      targetX = (player.x >= 0 ? -1.7 : 1.7) + (Math.random() - 0.5) * 0.45;
+  // Court right is +x for the near player and -x for the far player.
+  function serveCourt() {
+    const score = serving === "you" ? youScore : cpuScore;
+    return score % 2 === 0 ? 1 : -1;
+  }
+
+  function placeServeBall() {
+    const server = serving === "you" ? player : cpu;
+    const sign = serving === "you" ? 1 : -1;
+    ball.x = server.x + sign * 0.34;
+    ball.z = server.z - sign * 0.32;
+    ball.y = 0.8 + Math.sin(clock.elapsedTime * 4) * 0.035;
+  }
+
+  function serveStatus() {
+    const court = serveCourt() > 0 ? "right" : "left";
+    if (serving !== "you") return `${opponentName} serves · ${court} court`;
+    return `Your serve · ${court} · ${controls.isTouch ? "tap Hit" : "right click"}`;
+  }
+
+  function mustBounce() {
+    return shotCount <= 2 && bounceCount === 0;
+  }
+
+  function rallyStatus() {
+    if (lastHitter === "you") {
+      return mustBounce() ? `${opponentName} must let it bounce` : `${opponentName} to hit`;
     }
-    targetX = THREE.MathUtils.clamp(targetX, -2.35, 2.35);
-    return THREE.MathUtils.clamp((targetX - ball.x) / flight, -2.5, 2.5);
+    if (mustBounce()) return shotCount === 1 ? "Let the serve bounce" : "Let the return bounce";
+    return bounceCount ? "Your hit · before the next bounce" : "Your hit · volley outside the kitchen";
+  }
+
+  function pointStatus() {
+    const won = serving === "you";
+    const result = pointScored
+      ? won ? "Your point" : `${opponentName} scores`
+      : won ? "Side out · your serve" : `Side out · ${opponentName} serves`;
+    return `${result} · ${pointReason}`;
+  }
+
+  function resetBallForServe() {
+    phase = "serve";
+    rallyLive = false;
+    lastHitter = null;
+    shotCount = bounceCount = 0;
+    pointReason = "";
+    pointScored = false;
+    cpuSwingTimer = cpuLevel.serveDelay;
+    cpuMissed = false;
+    for (const actor of [player, cpu]) {
+      const sign = actor === player ? 1 : -1;
+      const server = (actor === player) === (serving === "you");
+      actor.x = sign * serveCourt() * 1.45;
+      actor.z = sign * (HALF_L + (server ? 0.55 : 0.15));
+      actor.facing = sign > 0 ? Math.PI : 0;
+      actor.y = actor.vy = actor.swing = actor.smash = actor.volleyTime = 0;
+      actor.swingBuffer = actor.smashBuffer = 0;
+      resetMovement(actor);
+      actor.inKitchen = false;
+    }
+    ball.vx = ball.vy = ball.vz = 0;
+    placeServeBall();
+    setStatus(serveStatus());
+  }
+
+  function shotAim(from, dir, smash) {
+    const isServe = phase === "serve";
+    const actor = from === "you" ? player : cpu;
+    const bot = from === "cpu" && matchKind === "cpu";
+    const jitter = bot ? (Math.random() - 0.5) * cpuLevel.aimJitter : 0;
+    const yaw = -dir * actor.yaw;
+    let targetX;
+    if (isServe) {
+      targetX = dir * serveCourt() * 1.45 + yaw + jitter;
+    } else if (bot) {
+      targetX = (player.x >= 0 ? -1.85 : 1.85) + jitter;
+    } else {
+      const contact = ball.x - actor.x;
+      let side = -Math.sign(ball.x) || dir;
+      if (Math.abs(actor.moveX) > 0.2) side = Math.sign(actor.moveX);
+      else if (Math.abs(yaw) > 0.12) side = Math.sign(yaw);
+      else if (Math.abs(contact) > 0.18) side = Math.sign(contact);
+      targetX = side * (1.8 + Math.abs(actor.moveX) * 0.5) + yaw * 0.8;
+    }
+
+    // Solve the arc to the intended first bounce. Lift low contacts enough
+    // to clear the tape without driving high volleys beyond the baseline.
+    const depth = isServe ? 4.95 : smash ? 4.4 : 4.9 + jitter;
+    const distance = Math.abs(ball.z) + depth;
+    const speed = smash ? 13.2 : isServe ? 9.1 : bot ? 8.7 : 9.4;
+    const fraction = Math.abs(ball.z) / distance;
+    const lineY = ball.y + (BALL_R - ball.y) * fraction;
+    const lift = Math.max(0, NET_H + BALL_R + 0.12 - lineY);
+    const clearTime = Math.sqrt((2 * lift) / (-GRAVITY * fraction * (1 - fraction)));
+    const flight = Math.max(distance / speed, Math.min(clearTime, 1.45));
+    ball.vx = (targetX - ball.x) / flight;
+    ball.vz = dir * distance / flight;
+    ball.vy = (BALL_R - ball.y) / flight - GRAVITY * flight / 2;
   }
 
   function startRally(from, dir, smash = false) {
+    shotAim(from, dir, smash);
     lastHitter = from;
     rallyLive = true;
-    bounceSide = null;
+    shotCount += 1;
     bounceCount = 0;
-    ball.vx = shotAim(from, smash);
+    cpuSwingTimer = cpuLevel.reaction;
+    cpuMissed = false;
     phase = "rally";
-    if (smash) {
-      ball.vy = Math.max(3.9, 4.8 - ball.y);
-      ball.vz = dir * 12.4;
-      smashFx = 0.95;
-      camShake = 0.32;
-      ballMesh.material.emissive.setHex(0xfff4b0);
-      ballMesh.material.emissiveIntensity = 1.55;
-      ballMesh.material.color.setHex(0xfff7c2);
-      ballMesh.scale.set(1.55, 0.9, 1.7);
-      ballMarker.material.color.setHex(0xffc44d);
-      smashBurst.visible = true;
-      smashBurst.position.set(ball.x, ball.y, ball.z);
-      smashBurst.lookAt(camera.position);
-      smashBurst.scale.setScalar(0.7);
-      smashBurst.material.opacity = 0.95;
-      trailPoints.length = 0;
-      setStatus("Smash!");
-    } else {
-      ball.vy = from === "you" ? 6.6 : 6.4;
-      ball.vz = dir * (from === "you" ? 7.1 : 6.9);
-      clearSmashFx();
-      setStatus(from === "you" ? "Rally" : `${opponentName} hit`);
-    }
+    playShotFx(smash);
+    setStatus(rallyStatus());
+  }
+
+  function playShotFx(smash) {
+    clearSmashFx();
+    if (!smash || reducedMotion.matches) return;
+    smashFx = 0.5;
+    camShake = 0.09;
+    ballMarker.material.color.setHex(0xffc44d);
+    smashBurst.visible = true;
+    smashBurst.position.set(ball.x, ball.y, ball.z);
+    smashBurst.lookAt(camera.position);
+    smashBurst.scale.setScalar(0.7);
+    smashBurst.material.opacity = 0.75;
+  }
+
+  function markBounce() {
+    if (reducedMotion.matches) return;
+    bounceTime = 0.28;
+    bounceMark.position.set(ball.x, 0.036, ball.z);
   }
 
   function clearSmashFx() {
     smashFx = 0;
-    ballMesh.scale.set(1, 1, 1);
-    ballMesh.material.color.setHex(0xf4ff6a);
-    ballMesh.material.emissive.setHex(0xc6d63a);
-    ballMesh.material.emissiveIntensity = 0.55;
+    ballMesh.material.emissiveIntensity = 0.23;
     ballMarker.material.color.setHex(0xf4ff6a);
     smashBurst.visible = false;
     smashBurst.material.opacity = 0;
@@ -392,17 +497,15 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
       }
       ghost.visible = true;
       ghost.position.set(point.x, point.y, point.z);
-      ghost.material.opacity = 0.72 * (1 - i / smashTrail.length) * (smashFx / 0.95);
+      ghost.material.opacity = (1 - i / smashTrail.length) * smashFx;
     });
     if (smashBurst.visible) {
       smashBurst.scale.addScalar(dt * 6.5);
-      smashBurst.material.opacity = Math.max(0, smashBurst.material.opacity - dt * 2.4);
+      smashBurst.material.opacity = Math.max(0, smashBurst.material.opacity - dt * 4);
       smashBurst.lookAt(camera.position);
       if (smashBurst.material.opacity <= 0.02) smashBurst.visible = false;
     }
-    const fade = smashFx / 0.95;
-    ballMesh.scale.set(1 + 0.55 * fade, 1 - 0.1 * fade, 1 + 0.7 * fade);
-    ballMesh.material.emissiveIntensity = 0.55 + fade;
+    ballMesh.material.emissiveIntensity = 0.23 + smashFx;
     if (smashFx <= 0) clearSmashFx();
   }
 
@@ -411,13 +514,17 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     phase = "point";
     rallyLive = false;
     clearSmashFx();
-    pointTimer = 1.15;
-    if (winner === "you") youScore += 1;
-    else cpuScore += 1;
-    onScore(youScore, cpuScore);
-    setStatus(`${winner === "you" ? "Your point" : `${opponentName} point`} · ${reason}`);
+    pointTimer = 1.55;
+    pointScored = winner === serving;
+    pointReason = reason;
+    if (pointScored) {
+      if (winner === "you") youScore += 1;
+      else cpuScore += 1;
+    }
     serving = winner;
-    courtLife.cheer();
+    onScore(youScore, cpuScore);
+    setStatus(pointStatus());
+    crowd.cheer();
 
     const youWon = youScore >= WIN_SCORE && youScore - cpuScore >= 2;
     const cpuWon = cpuScore >= WIN_SCORE && cpuScore - youScore >= 2;
@@ -443,187 +550,244 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
 
   function canReach(who, smash = false) {
     const actor = who === "you" ? player : cpu;
+    if (phase === "serve") return serving === who && !smash && actor.y === 0;
+    if (!rallyLive || who === lastHitter || sideOf(ball.z) !== who || Math.abs(ball.z) < 0.05) return false;
+    if (smash && (actor.smashCooldown > 0 || ball.y < 0.75 + actor.y)) return false;
     const dist = Math.hypot(ball.x - actor.x, ball.z - actor.z);
-    const onSide = who === "you" ? ball.z > 0.05 : ball.z < -0.05;
     const range = smash ? SMASH_RANGE : HIT_RANGE;
-    const reach = (smash ? 2.25 : 2.05) + (who === "you" ? player.y : cpu.y);
-    return dist <= range && ball.y <= reach && ball.y >= 0.18 && onSide;
+    const reach = (smash ? 2.25 : 2.05) + actor.y;
+    return dist <= range && ball.y <= reach && ball.y >= 0.18 + actor.y;
+  }
+
+  function volleyFault(actor) {
+    if (!rallyLive || bounceCount) return null;
+    if (mustBounce()) return shotCount === 1 ? "serve must bounce" : "return must bounce";
+    if (actor.inKitchen || Math.abs(actor.z) <= KITCHEN) return "kitchen volley";
+    return null;
   }
 
   function tryHit(who, smash = false) {
     if (!canReach(who, smash)) return false;
     const actor = who === "you" ? player : cpu;
+    const fault = volleyFault(actor);
+    if (fault) {
+      awardPoint(otherSide(who), fault);
+      return true;
+    }
+    if (phase === "serve") placeServeBall();
+    // A volley includes the follow-through and the landing of a jump.
+    if (rallyLive && !bounceCount) actor.volleyTime = 0.2;
     actor.swing = smash ? SMASH_TIME : SWING_TIME;
     actor.smash = smash ? SMASH_TIME : 0;
-    actor.facing = Math.atan2(ball.x - actor.x, ball.z - actor.z);
+    actor.hitSide = (ball.x - actor.x) * Math.cos(actor.facing)
+      - (ball.z - actor.z) * Math.sin(actor.facing) < -0.1 ? -1 : 1;
+    actor.hitHeight = ball.y - actor.y;
     if (smash && actor.y < 0.05) actor.vy = JUMP_SPEED * 0.78;
     startRally(who, who === "you" ? -1 : 1, smash);
-    if (smash) sfx.smash();
-    else sfx.hit();
+    if (smash) {
+      actor.smashCooldown = SMASH_COOLDOWN;
+      sfx.smash();
+    } else sfx.hit();
     return true;
   }
 
   function incomingOnYourSide() {
-    return phase === "rally" && ball.z > 0.12 && ball.vz > -1.2;
+    return rallyLive && lastHitter === "cpu" && ball.z > 0.12 && !volleyFault(player);
   }
 
   function smashAvailable() {
     return player.smashCooldown <= 0 && incomingOnYourSide() && canReach("you", true);
   }
 
-  function updateJump(dt) {
-    if (controls.consumeJump() && player.y <= 0.001) {
-      player.vy = JUMP_SPEED;
-      sfx.jump();
-    }
-    applyJumpPhysics(player, dt);
-  }
-
   function applyJumpPhysics(actor, dt) {
+    if (actor.y === 0) actor.inKitchen = Math.abs(actor.z) <= KITCHEN;
     actor.vy = (actor.vy || 0) + PLAYER_GRAVITY * dt;
     actor.y = (actor.y || 0) + actor.vy * dt;
     if (actor.y <= 0) {
       actor.y = 0;
       actor.vy = 0;
+      actor.inKitchen = Math.abs(actor.z) <= KITCHEN;
+      if (rallyLive && actor.volleyTime > 0 && actor.inKitchen) {
+        awardPoint(actor === player ? "cpu" : "you", "volley into kitchen");
+      }
+      actor.volleyTime = Math.max(0, actor.volleyTime - dt);
     }
   }
 
   function updateSkillHud() {
     if (!onSkill) return;
-    if (player.smashCooldown > 0) {
-      onSkill(`Smash ${player.smashCooldown.toFixed(1)}s`);
+    const cooldown = Math.max(0, player.smashCooldown);
+    let text = "Smash ready";
+    if (cooldown > 0) {
+      text = `Smash ${cooldown.toFixed(1)}s`;
     } else if (smashAvailable()) {
-      onSkill(controls.isTouch ? "Smash now" : "Smash now · E");
-    } else if (incomingOnYourSide() && player.smashCooldown <= 0) {
-      onSkill(controls.isTouch ? "Ball coming · Smash" : "Ball coming · E smash");
-    } else {
-      onSkill("Smash ready");
+      text = controls.isTouch ? "Smash now" : "Smash now · E";
+    } else if (incomingOnYourSide() && cooldown <= 0) {
+      text = controls.isTouch ? "Ball coming · Smash" : "Ball coming · E smash";
     }
+    onSkill({ text, cooldown, maxCooldown: SMASH_COOLDOWN });
+  }
+
+  function timeToGround() {
+    const height = Math.max(0, ball.y - BALL_R);
+    return (ball.vy + Math.sqrt(ball.vy ** 2 - 2 * GRAVITY * height)) / -GRAVITY;
+  }
+
+  function advanceBall(time) {
+    ball.x += ball.vx * time;
+    ball.z += ball.vz * time;
+    ball.y += ball.vy * time + GRAVITY * time ** 2 / 2;
+    ball.vy += GRAVITY * time;
+  }
+
+  function landBall() {
+    ball.y = BALL_R;
+    markBounce();
+    // Once a shot lands legally it stays playable beyond the lines.
+    if (bounceCount) return awardPoint(lastHitter, "double bounce");
+    const receiver = otherSide(lastHitter);
+    if (sideOf(ball.z) !== receiver) return awardPoint(receiver, "short of net");
+    if (!inCourt(ball.x, ball.z)) return awardPoint(receiver, "out");
+    if (shotCount === 1) {
+      if (Math.abs(ball.z) <= KITCHEN) return awardPoint(receiver, "serve in kitchen");
+      const diagonal = serving === "you" ? -serveCourt() : serveCourt();
+      if (ball.x * diagonal < 0) return awardPoint(receiver, "wrong service court");
+    }
+    bounceCount = 1;
+    ball.vy *= -0.61;
+    ball.vx *= 0.7;
+    ball.vz *= 0.7;
+    sfx.bounce();
+    setStatus(rallyStatus());
   }
 
   function updateBall(dt) {
     if (phase === "serve") {
-      if (serving === "you") {
-        ball.x = player.x + 0.38;
-        ball.z = player.z - 0.35;
-        ball.y = 1.05 + Math.sin(clock.elapsedTime * 4) * 0.04;
-      } else {
-        ball.x = cpu.x;
-        ball.z = cpu.z + 0.55;
-        ball.y = 1.05;
-      }
-      ballMesh.position.set(ball.x, ball.y, ball.z);
-      ballMarker.position.set(ball.x, 0.03, ball.z);
-      clearSmashFx();
+      placeServeBall();
       return;
     }
 
-    if (!rallyLive) {
-      ballMesh.position.set(ball.x, ball.y, ball.z);
-      ballMarker.position.set(ball.x, 0.03, ball.z);
-      return;
-    }
+    if (!rallyLive) return;
 
-    ball.vy += GRAVITY * dt;
-    ball.x += ball.vx * dt;
-    ball.y += ball.vy * dt;
-    ball.z += ball.vz * dt;
-
-    if (Math.abs(ball.z) < 0.1 && ball.y - BALL_R < NET_H && ball.y > 0) {
+    // Test crossings at the exact event time, even on a slow frame.
+    const ground = timeToGround();
+    const crossing = -ball.z / ball.vz;
+    if (crossing > 0 && crossing <= Math.min(ground, dt) &&
+        ball.y + ball.vy * crossing + GRAVITY * crossing ** 2 / 2 <= NET_H + BALL_R &&
+        Math.abs(ball.x + ball.vx * crossing) <= COURT_W / 2 + 0.14 + BALL_R) {
+      advanceBall(crossing);
       sfx.net();
-      awardPoint(lastHitter === "you" ? "cpu" : "you", "net");
-      ballMesh.position.set(ball.x, ball.y, ball.z);
-      return;
+      awardPoint(otherSide(lastHitter), "net");
+    } else if (ground <= dt) {
+      advanceBall(ground);
+      landBall();
+      if (rallyLive) advanceBall(dt - ground);
+    } else {
+      advanceBall(dt);
     }
 
-    if (ball.y <= BALL_R) {
-      ball.y = BALL_R;
-      if (!inCourt(ball.x, ball.z)) {
-        awardPoint(lastHitter === "you" ? "cpu" : "you", "out");
-      } else {
-        const side = sideOf(ball.z);
-        if (bounceSide === side) bounceCount += 1;
-        else {
-          bounceSide = side;
-          bounceCount = 1;
-        }
-        if (bounceCount >= 2) {
-          awardPoint(side === "you" ? "cpu" : "you", "double bounce");
-        } else {
-          ball.vy = Math.abs(ball.vy) * 0.68;
-          ball.vx *= 0.92;
-          ball.vz *= 0.92;
-          sfx.bounce();
-        }
-      }
+    if (rallyLive && (Math.abs(ball.z) > HALF_L + 2.2 || Math.abs(ball.x) > COURT_W / 2 + 2.2)) {
+      if (bounceCount) awardPoint(lastHitter, "unreturned");
+      else awardPoint(otherSide(lastHitter), "out");
     }
 
-    if (Math.abs(ball.z) > HALF_L + 1.6 || Math.abs(ball.x) > COURT_W) {
-      if (rallyLive) awardPoint(lastHitter === "you" ? "cpu" : "you", "out");
-    }
-
-    ballMesh.position.set(ball.x, Math.max(ball.y, BALL_R), ball.z);
-    ballMarker.position.set(ball.x, 0.03, ball.z);
-    ballMesh.rotation.x += dt * (smashFx > 0 ? 18 : 8);
-    updateSmashFx(dt);
   }
 
-  function clampPlayer() {
-    player.x = THREE.MathUtils.clamp(player.x, -COURT_W / 2 + 0.3, COURT_W / 2 - 0.3);
-    player.z = THREE.MathUtils.clamp(player.z, 0.55, HALF_L - 0.35);
+  function clampActor(actor) {
+    const sign = actor === player ? 1 : -1;
+    if (phase === "serve" && (actor === player ? "you" : "cpu") === serving) {
+      const court = sign * serveCourt();
+      actor.x = court * THREE.MathUtils.clamp(court * actor.x, 0.4, COURT_W / 2 - 0.4);
+      actor.z = sign * THREE.MathUtils.clamp(sign * actor.z, HALF_L + 0.45, HALF_L + 1.7);
+    } else {
+      actor.x = THREE.MathUtils.clamp(actor.x, -COURT_W / 2 - 1.7, COURT_W / 2 + 1.7);
+      actor.z = sign * THREE.MathUtils.clamp(sign * actor.z, 0.55, HALF_L + 1.7);
+    }
   }
 
   function updateCpu(dt) {
     cpu.swing = Math.max(0, cpu.swing - dt);
     cpu.smash = Math.max(0, cpu.smash - dt);
-    cpu.moving = false;
-    let targetX = cpu.x;
-    let targetZ = -5.2;
-
-    if (phase === "serve" && serving === "cpu") {
-      cpuSwingTimer -= dt;
-      if (cpuSwingTimer <= 0) tryHit("cpu");
-    } else if (rallyLive && ball.z < 0.4) {
-      targetX = ball.x + ball.vx * 0.18;
-      targetZ = THREE.MathUtils.clamp(ball.z - 0.35, -HALF_L + 0.4, -0.7);
-      const dist = Math.hypot(ball.x - cpu.x, ball.z - cpu.z);
-      if (dist < HIT_RANGE && ball.vz < 1.5 && Math.random() > 0.012) {
-        tryHit("cpu");
-      }
-    } else if (rallyLive) {
-      targetX *= 0.9;
-      targetZ = -4.8;
+    cpu.smashCooldown = Math.max(0, cpu.smashCooldown - dt);
+    applyJumpPhysics(cpu, dt);
+    cpuSwingTimer -= dt;
+    if (!rallyLive || cpuSwingTimer > 0) {
+      moveAthlete(cpu, 0, 0, cpuLevel.speed, dt, clampActor);
+      if (phase === "serve" && serving === "cpu" && cpuSwingTimer <= 0) tryHit("cpu");
+      return;
     }
 
+    // Stay deep for the mandatory bounce, then recover toward the kitchen.
+    const incoming = lastHitter === "you";
+    let targetX = 0;
+    let targetZ = shotCount === 1 ? -6.1 : -3.25;
+    if (incoming) {
+      const ground = timeToGround();
+      const landingZ = ball.z + ball.vz * ground;
+      if (mustBounce()) {
+        targetX = ball.x + ball.vx * (ground + 0.12);
+        targetZ = landingZ - 1.25;
+      } else {
+        const intercept = Math.max(0, Math.min(ground, (targetZ - ball.z) / ball.vz));
+        targetX = ball.x + ball.vx * intercept;
+        targetZ = Math.min(-KITCHEN - 0.35, ball.z + ball.vz * intercept - 0.55);
+      }
+    }
     const dx = targetX - cpu.x;
     const dz = targetZ - cpu.z;
-    const len = Math.hypot(dx, dz) || 1;
-    const step = Math.min(CPU_SPEED * dt, len);
-    cpu.x += (dx / len) * step;
-    cpu.z += (dz / len) * step;
-    cpu.moving = step > 0.01;
-    if (cpu.moving) cpu.walkTime += dt;
-    cpu.x = THREE.MathUtils.clamp(cpu.x, -COURT_W / 2 + 0.3, COURT_W / 2 - 0.3);
-    cpu.z = THREE.MathUtils.clamp(cpu.z, -HALF_L + 0.35, -0.55);
-    if (len > 0.05) cpu.facing = Math.atan2(dx, dz);
+    const len = Math.hypot(dx, dz);
+    // Ease into the intercept instead of alternating full-speed steps around it.
+    const strength = len > 0.04 ? 1 / Math.max(len, 0.54) : 0;
+    moveAthlete(cpu, dx * strength, dz * strength, cpuLevel.speed, dt, clampActor);
+
+    if (!incoming || cpuMissed || volleyFault(cpu) || !canReach("cpu")) return;
+    if (bounceCount && ball.vy > 0 && ball.y < 0.45) return;
+    // Roll once per opportunity, not once per frame within paddle range.
+    cpuMissed = Math.random() < cpuLevel.missChance * (shotCount === 1 ? 0.45 : 1);
+    if (cpuMissed) return;
+    const smash = canReach("cpu", true) && Math.random() < cpuLevel.smashChance;
+    tryHit("cpu", smash);
   }
 
   function syncActors(dt) {
     player.swing = Math.max(0, player.swing - dt);
     player.smash = Math.max(0, player.smash - dt);
-    you.group.position.set(player.x, player.y, player.z);
-    you.group.rotation.y = player.facing;
-    rival.group.position.set(cpu.x, cpu.y || 0, cpu.z);
-    rival.group.rotation.y = cpu.facing;
     rival.group.visible = sceneMode !== "lobby";
     ballMesh.visible = sceneMode !== "lobby";
     ballMarker.visible = sceneMode !== "lobby";
-    const { width, height } = viewSize();
-    const hideLobbyPlate = sceneMode === "lobby" && (width < 700 || height > width);
-    youPlate.sprite.visible = !hideLobbyPlate;
+    youPlate.sprite.visible = sceneMode !== "lobby";
     rivalPlate.sprite.visible = sceneMode !== "lobby";
-    poseAthlete(you, player, dt);
-    poseAthlete(rival, cpu, dt);
+    const playing = sceneMode === "match";
+    const waiting = playing && phase === "serve";
+    poseAthlete(you, player, dt, ball, parkTime, !playing, waiting && serving === "you",
+      playing && rallyLive && lastHitter === "cpu");
+    nearShadow.position.set(player.x, 0.032, player.z);
+    nearShadow.material.opacity = 0.65 / (1 + player.y);
+    farShadow.visible = ballShadow.visible = sceneMode !== "lobby";
+    if (sceneMode === "lobby") return;
+    poseAthlete(rival, cpu, dt, ball, parkTime, false, waiting && serving === "cpu",
+      rallyLive && lastHitter === "you");
+    farShadow.position.set(cpu.x, 0.032, cpu.z);
+    farShadow.material.opacity = 0.65 / (1 + cpu.y);
+    // Both the authoritative game and the guest render from the same ball state.
+    ballMesh.position.set(ball.x, Math.max(ball.y, BALL_R), ball.z);
+    ballMarker.position.set(ball.x, 0.034, ball.z);
+    ballShadow.position.set(ball.x, 0.032, ball.z);
+    ballShadow.material.opacity = 0.84 / (1 + ball.y);
+    ballShadow.scale.setScalar(1 + ball.y * 0.34);
+    if (phase === "rally") {
+      ballMesh.rotation.x += dt * ball.vz * 1.5;
+      ballMesh.rotation.z -= dt * ball.vx;
+    }
+    bounceTime = Math.max(0, bounceTime - dt);
+    bounceMark.visible = bounceTime > 0;
+    bounceMark.scale.setScalar(0.43 - bounceTime);
+    bounceMark.material.opacity = bounceTime * 2.6;
+    updateSmashFx(dt);
+    if (lastServer !== serving) {
+      lastServer = serving;
+      onRoles?.(serving);
+    }
   }
 
   function refreshNameplates() {
@@ -644,14 +808,14 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
 
   function syncCamera() {
     if (sceneMode === "lobby") {
-      const sway = Math.sin(clock.elapsedTime * 0.35) * 0.18;
-      const { width, height } = viewSize();
-      if (height > width) {
-        camera.position.set(0.28 + sway * 0.35, 1.74, 5.9);
-        camera.lookAt(0.02, 1.16, 2.15);
+      if (preview) {
+        const head = preview.portrait;
+        camera.position.set(0, head ? 1.86 : 1.32, player.z + (head ? 1.45 : 3.35));
+        camera.lookAt(0, head ? 1.76 : 1.03, player.z);
       } else {
-        camera.position.set(1.55 + sway, 1.58, 4.35);
-        camera.lookAt(0.05, 1.22, 2.15);
+        const sway = reducedMotion.matches ? 0 : Math.sin(clock.elapsedTime * 0.35) * 0.12;
+        camera.position.set(0.83 + sway, 1.42, player.z + (camera.aspect < 1 ? 2.6 : 2.95));
+        camera.lookAt(0, 0.99, player.z);
       }
       return;
     }
@@ -696,59 +860,32 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     }
   }
 
-  function localActor() {
-    return netRole === "guest" ? cpu : player;
-  }
-
-  function applyLocalMove(actor, input, dt, nearSide) {
-    actor.moveX = input.x;
-    actor.moving = Boolean(input.x || input.z);
-    if (actor.moving) {
-      actor.x += input.x * PLAYER_SPEED * dt;
-      actor.z += input.z * PLAYER_SPEED * dt;
-      actor.facing = Math.atan2(input.x, input.z);
-      actor.walkTime += dt;
-    } else if (nearSide ? incomingOnYourSide() : phase === "rally" && ball.z < -0.12) {
-      actor.facing = Math.atan2(ball.x - actor.x, ball.z - actor.z);
-    } else {
-      actor.facing = nearSide ? Math.PI : 0;
+  function handleHitInput(who, actions, dt) {
+    const actor = who === "you" ? player : cpu;
+    actor.smashCooldown = Math.max(0, actor.smashCooldown - dt);
+    if (phase === "serve") {
+      if (serving !== who) return;
+      if (actions.swing) tryHit(who);
+      else if (actions.smash && who === "you") setStatus(serveStatus());
+      return;
     }
-  }
+    if (!rallyLive || lastHitter === who) return;
 
-  function clampRival() {
-    cpu.x = THREE.MathUtils.clamp(cpu.x, -COURT_W / 2 + 0.3, COURT_W / 2 - 0.3);
-    cpu.z = THREE.MathUtils.clamp(cpu.z, -HALF_L + 0.35, -0.55);
-  }
-
-  function handleHitInput(who, swingBuf, smashBuf, smashCooldown, isTouch) {
-    let nextSwing = swingBuf;
-    let nextSmash = smashBuf;
-    let nextCooldown = smashCooldown;
-    if (nextSwing > 0) {
-      if (phase === "serve" && serving === who) {
-        if (tryHit(who)) nextSwing = 0;
-        else if (who === "you") {
-          setStatus(isTouch ? "Move closer, then tap Hit" : "Move closer, then hit");
-        }
-      } else if (phase === "rally" && tryHit(who)) {
-        nextSwing = 0;
-      }
+    actor.swingBuffer = actions.swing ? HIT_BUFFER : Math.max(0, actor.swingBuffer - dt);
+    actor.smashBuffer = actions.smash && actor.smashCooldown <= 0
+      ? SMASH_BUFFER : Math.max(0, actor.smashBuffer - dt);
+    // Only a direct, in-range swing can fault. An early tap may wait for
+    // the bounce, but must never create an automatic illegal volley.
+    const fault = volleyFault(actor);
+    if ((actor.swingBuffer > 0 && (!fault || actions.swing) && tryHit(who)) ||
+        (actor.smashBuffer > 0 && (!fault || actions.smash) && tryHit(who, true))) {
+      actor.swingBuffer = actor.smashBuffer = 0;
+    } else if (who === "you" && (actions.swing || actions.smash)) {
+      if (fault) setStatus(rallyStatus());
+      else if (actions.smash && actor.smashCooldown > 0) setStatus("Smash cooling down");
+      else if (actions.smash && ball.y < 0.75) setStatus("Low ball · use Hit");
+      else setStatus("Move closer to the ball");
     }
-    if (nextSmash > 0) {
-      if (nextCooldown > 0) {
-        if (who === "you") setStatus("Smash cooling down");
-        nextSmash = 0;
-      } else if (phase === "serve" && serving === who) {
-        if (who === "you") {
-          setStatus(isTouch ? "Serve first, then tap Smash" : "Serve first, then smash in a rally");
-        }
-        nextSmash = 0;
-      } else if (phase === "rally" && tryHit(who, true)) {
-        nextCooldown = SMASH_COOLDOWN;
-        nextSmash = 0;
-      }
-    }
-    return { swing: nextSwing, smash: nextSmash, cooldown: nextCooldown };
   }
 
   function captureLocalActions() {
@@ -764,34 +901,14 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
   function applyYouControl(actions, dt) {
     player.yaw = THREE.MathUtils.clamp(player.yaw + actions.look.yaw, -0.7, 0.7);
     player.pitch = THREE.MathUtils.clamp(player.pitch + actions.look.pitch, -0.4, 0.45);
-    applyLocalMove(player, actions.move, dt, true);
-    clampPlayer();
-    if (actions.jump && player.y <= 0.001) {
+    moveAthlete(player, actions.move.x, actions.move.z, PLAYER_SPEED, dt, clampActor);
+    if (actions.jump && player.y <= 0.001 && rallyLive) {
       player.vy = JUMP_SPEED;
       sfx.jump();
     }
     applyJumpPhysics(player, dt);
-    player.smashCooldown = Math.max(0, player.smashCooldown - dt);
     if (actions.view) cycleView();
-
-    if (actions.swing) {
-      swingBuffer = HIT_BUFFER;
-      if (phase === "rally" && !canReach("you")) {
-        setStatus(controls.isTouch ? "Too far · move closer, then Hit" : "Too far · move closer, then hit");
-      }
-    }
-    if (actions.smash) {
-      smashBuffer = SMASH_BUFFER;
-      if (phase === "rally" && player.smashCooldown <= 0 && !canReach("you", true)) {
-        setStatus("Too far · get next to the ball to smash");
-      }
-    }
-    swingBuffer = Math.max(0, swingBuffer - dt);
-    smashBuffer = Math.max(0, smashBuffer - dt);
-    const hit = handleHitInput("you", swingBuffer, smashBuffer, player.smashCooldown, controls.isTouch);
-    swingBuffer = hit.swing;
-    smashBuffer = hit.smash;
-    player.smashCooldown = hit.cooldown;
+    handleHitInput("you", actions, dt);
     updateSkillHud();
   }
 
@@ -802,28 +919,12 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     cpu.pitch = THREE.MathUtils.clamp(cpu.pitch + remoteInput.pitch, -0.4, 0.45);
     remoteInput.yaw = 0;
     remoteInput.pitch = 0;
-    const move = { x: -remoteInput.x, z: -remoteInput.z };
-    applyLocalMove(cpu, move, dt, false);
-    clampRival();
-    if (remoteInput.jump && cpu.y <= 0.001) cpu.vy = JUMP_SPEED;
+    moveAthlete(cpu, -remoteInput.x, -remoteInput.z, PLAYER_SPEED, dt, clampActor);
+    if (remoteInput.jump && cpu.y <= 0.001 && rallyLive) cpu.vy = JUMP_SPEED;
     remoteInput.jump = false;
     applyJumpPhysics(cpu, dt);
-    cpu.smashCooldown = Math.max(0, cpu.smashCooldown - dt);
-
-    if (remoteInput.swing) {
-      remoteSwingBuffer = HIT_BUFFER;
-      remoteInput.swing = false;
-    }
-    if (remoteInput.smash) {
-      remoteSmashBuffer = SMASH_BUFFER;
-      remoteInput.smash = false;
-    }
-    remoteSwingBuffer = Math.max(0, remoteSwingBuffer - dt);
-    remoteSmashBuffer = Math.max(0, remoteSmashBuffer - dt);
-    const hit = handleHitInput("cpu", remoteSwingBuffer, remoteSmashBuffer, cpu.smashCooldown, false);
-    remoteSwingBuffer = hit.swing;
-    remoteSmashBuffer = hit.smash;
-    cpu.smashCooldown = hit.cooldown;
+    handleHitInput("cpu", remoteInput, dt);
+    remoteInput.swing = remoteInput.smash = false;
   }
 
   function packActor(actor) {
@@ -831,10 +932,17 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
       x: actor.x,
       y: actor.y || 0,
       z: actor.z,
+      vx: actor.vx,
+      vz: actor.vz,
       vy: actor.vy || 0,
       yaw: actor.yaw || 0,
+      pitch: actor.pitch || 0,
+      inKitchen: actor.inKitchen,
+      volleyTime: actor.volleyTime,
       facing: actor.facing,
       swing: actor.swing,
+      hitSide: actor.hitSide,
+      hitHeight: actor.hitHeight,
       smash: actor.smash,
       smashCooldown: actor.smashCooldown || 0,
       walkTime: actor.walkTime || 0,
@@ -851,6 +959,12 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
       cpuScore,
       phase,
       serving,
+      lastHitter,
+      shotCount,
+      bounceCount,
+      pointReason,
+      pointScored,
+      pointTimer,
       matchOver,
       status: statusText,
       ball: { ...ball },
@@ -862,44 +976,49 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
   let lastGuestVy = 0;
   let lastGuestYouSwing = 0;
   let lastGuestCpuSwing = 0;
-  let lastGuestYouScore = 0;
-  let lastGuestCpuScore = 0;
   let lastGuestPhase = "serve";
 
   function applySnapshot(data) {
     snapshot = data;
     lastSnapAt = performance.now();
-    const nextYou = data.cpuScore;
-    const nextCpu = data.youScore;
-    youScore = nextYou;
-    cpuScore = nextCpu;
+    youScore = data.cpuScore;
+    cpuScore = data.youScore;
     phase = data.phase;
-    serving = data.serving === "you" ? "cpu" : "you";
+    serving = otherSide(data.serving);
+    rallyLive = phase === "rally";
+    lastHitter = data.lastHitter ? otherSide(data.lastHitter) : null;
+    shotCount = data.shotCount ?? 0;
+    bounceCount = data.bounceCount ?? 0;
+    pointScored = data.pointScored ?? true;
+    pointReason = data.pointReason ?? "rally over";
+    pointTimer = data.pointTimer ?? 1;
     matchOver = data.matchOver;
     Object.assign(ball, data.ball);
     ball.x *= -1;
     ball.z *= -1;
     ball.vx *= -1;
     ball.vz *= -1;
-    Object.assign(player, data.cpu);
-    player.x *= -1;
-    player.z *= -1;
-    player.facing += Math.PI;
-    Object.assign(cpu, data.player);
-    cpu.x *= -1;
-    cpu.z *= -1;
-    cpu.facing += Math.PI;
+    mirrorActor(player, data.cpu);
+    mirrorActor(cpu, data.player);
     if (player.swing > 0.2 && lastGuestYouSwing <= 0.2) {
+      playShotFx(player.smash > 0.2);
       if (player.smash > 0.2) sfx.smash();
       else sfx.hit();
     }
     if (cpu.swing > 0.2 && lastGuestCpuSwing <= 0.2) {
+      playShotFx(cpu.smash > 0.2);
       if (cpu.smash > 0.2) sfx.smash();
       else sfx.hit();
     }
-    if (lastGuestVy < -0.4 && ball.vy > 0.2 && ball.y < 0.45) sfx.bounce();
+    if (lastGuestVy < -0.4 && ball.vy > 0.2 && ball.y < 0.45) {
+      markBounce();
+      sfx.bounce();
+    }
     if (phase === "point" && lastGuestPhase !== "point") {
-      sfx.point(youScore > lastGuestYouScore);
+      if (pointReason === "net") sfx.net();
+      clearSmashFx();
+      crowd.cheer();
+      sfx.point(serving === "you");
       sfx.cheer();
     }
     if (matchOver && running) {
@@ -909,21 +1028,12 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     lastGuestVy = ball.vy;
     lastGuestYouSwing = player.swing || 0;
     lastGuestCpuSwing = cpu.swing || 0;
-    lastGuestYouScore = youScore;
-    lastGuestCpuScore = cpuScore;
     lastGuestPhase = phase;
     onScore(youScore, cpuScore);
-    if (phase === "serve") {
-      setStatus(
-        serving === "you"
-          ? controls.isTouch
-            ? "Your serve · tap Hit"
-            : "Your serve · right click to hit"
-          : `${opponentName} serve`
-      );
-    } else if (data.status) {
-      setStatus(String(data.status).replaceAll("CPU", opponentName));
-    }
+    // Host prompts and names are from the opposite perspective.
+    if (phase === "serve") setStatus(serveStatus());
+    else if (phase === "point") setStatus(pointStatus());
+    else setStatus(lastHitter ? rallyStatus() : "Rally");
     if (matchOver && running) {
       running = false;
       controls.releaseLook();
@@ -931,11 +1041,28 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     }
   }
 
+  function mirrorActor(actor, remote) {
+    Object.assign(actor, remote);
+    actor.x = -remote.x;
+    actor.z = -remote.z;
+    actor.moveX = -remote.moveX;
+    actor.vx = -(remote.vx ?? remote.moveX * PLAYER_SPEED);
+    actor.vz = -(remote.vz ?? 0);
+    actor.facing = remote.facing + Math.PI;
+  }
+
   function handleNetMessage(msg) {
     if (!msg || typeof msg !== "object") return;
+    if (msg.t === "look" && !receivedLook && net) {
+      receivedLook = true;
+      rival = replaceAthlete(rival, normalizeLook(msg.look), rivalPlate);
+      // A relay may have missed our first message before its handler was ready.
+      if (!msg.reply) net.send({ t: "look", look, reply: true });
+      return;
+    }
     if (msg.t === "in" && netRole === "host") {
-      remoteInput.x = msg.x || 0;
-      remoteInput.z = msg.z || 0;
+      remoteInput.x = Number.isFinite(msg.x) ? THREE.MathUtils.clamp(msg.x, -1, 1) : 0;
+      remoteInput.z = Number.isFinite(msg.z) ? THREE.MathUtils.clamp(msg.z, -1, 1) : 0;
       remoteInput.yaw += msg.yaw || 0;
       remoteInput.pitch += msg.pitch || 0;
       if (msg.swing) remoteInput.swing = true;
@@ -947,17 +1074,25 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
       applySnapshot(msg);
       return;
     }
+    if (msg.t === "ping") return;
     if (msg.t === "bye") {
       fallbackToCpu("Opponent left · playing CPU");
     }
   }
 
   function fallbackToCpu(reason) {
-    if (disconnectHandled || matchKind !== "online") return;
+    if (disconnectHandled || matchKind !== "online" || matchOver) return;
     disconnectHandled = true;
     matchKind = "cpu";
     netRole = null;
     opponentName = "CPU";
+    lastServer = null;
+    rival = replaceAthlete(rival, botLook, rivalPlate);
+    cpu.yaw = 0;
+    cpuMissed = false;
+    cpuSwingTimer = phase === "serve" ? cpuLevel.serveDelay : 0;
+    // With a legacy peer there is no trustworthy bounce history to resume.
+    if (rallyLive && !lastHitter) resetBallForServe();
     refreshNameplates();
     if (onOpponent) onOpponent(opponentName);
     onScore(youScore, cpuScore);
@@ -973,6 +1108,10 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
   }
 
   function enterLobby() {
+    scene.fog = lobbyFog;
+    clearSmashFx();
+    bounceMark.visible = false;
+    bounceTime = 0;
     sceneMode = "lobby";
     matchKind = "cpu";
     netRole = null;
@@ -993,7 +1132,7 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     player.y = 0;
     player.z = 2.15;
     player.facing = Math.PI;
-    player.moving = false;
+    resetMovement(player);
     player.swing = 0;
     player.smash = 0;
     rival.group.visible = false;
@@ -1029,26 +1168,37 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     }
 
     if (sceneMode === "lobby") {
-      player.moving = false;
-      player.facing = 0.35;
+      player.facing = preview?.angle ?? 0.35;
     } else if (running && !matchOver) {
       if (netRole === "guest") {
         const actions = captureLocalActions();
         if (actions.view) cycleView();
-        if (net) {
+        if (actions.swing) pendingGuestSwing = true;
+        if (actions.jump) pendingGuestJump = true;
+        if (actions.smash) pendingGuestSmash = true;
+        pendingGuestYaw += actions.look.yaw;
+        pendingGuestPitch += actions.look.pitch;
+        inputSendTimer -= dt;
+        if (net && inputSendTimer <= 0) {
+          inputSendTimer = 1 / 30;
           net.send({
             t: "in",
             x: actions.move.x,
             z: actions.move.z,
-            yaw: actions.look.yaw,
-            pitch: actions.look.pitch,
-            swing: actions.swing,
-            jump: actions.jump,
-            smash: actions.smash,
+            yaw: pendingGuestYaw,
+            pitch: pendingGuestPitch,
+            swing: pendingGuestSwing,
+            jump: pendingGuestJump,
+            smash: pendingGuestSmash,
           });
+          pendingGuestSwing = false;
+          pendingGuestJump = false;
+          pendingGuestSmash = false;
+          pendingGuestYaw = 0;
+          pendingGuestPitch = 0;
         }
         updateSkillHud();
-        if (performance.now() - lastSnapAt > 8000) {
+        if (performance.now() - lastSnapAt > 15000) {
           fallbackToCpu("Connection lost · playing CPU");
         }
       } else {
@@ -1057,13 +1207,15 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
         if (matchKind === "online" && netRole === "host") updateRemote(dt);
         else updateCpu(dt);
         updateBall(dt);
+        trackPlay(player, ball, rallyLive, dt);
+        trackPlay(cpu, ball, rallyLive, dt);
         if (phase === "point" && !matchOver) {
           pointTimer -= dt;
           if (pointTimer <= 0) resetBallForServe();
         }
         if (matchKind === "online" && netRole === "host") {
           snapSendTimer -= dt;
-          if (snapSendTimer <= 0) {
+          if (snapSendTimer <= 0 || matchOver) {
             snapSendTimer = 1 / 24;
             sendSnapshot();
           }
@@ -1074,17 +1226,32 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     }
 
     camShake = Math.max(0, camShake - dt);
+    const parkDt = reducedMotion.matches ? 0 : dt;
+    parkTime += parkDt;
     syncActors(dt);
-    courtLife.update(dt, clock.elapsedTime, camera);
     syncCamera();
+    updateTrees(parkDt);
+    updateTraffic(parkDt);
+    crowd.update(parkDt, parkTime, camera, sceneMode === "match", ball);
+    for (const wall of scene.userData.fences) {
+      const { x, z } = wall.position;
+      wall.visible = x ? camera.position.x * x < x * x : camera.position.z * z < z * z;
+    }
     renderer.render(scene, camera);
   }
 
   function resetMatch() {
+    lastServer = null;
+    bounceTime = 0;
     youScore = 0;
     cpuScore = 0;
-    serving = "you";
+    serving = netRole === "guest" ? "cpu" : "you";
     matchOver = false;
+    snapshot = null;
+    lastGuestVy = lastGuestYouSwing = lastGuestCpuSwing = 0;
+    lastGuestPhase = "serve";
+    remoteInput.x = remoteInput.z = remoteInput.yaw = remoteInput.pitch = 0;
+    remoteInput.jump = remoteInput.swing = remoteInput.smash = false;
     player.x = 0;
     player.y = 0;
     player.vy = 0;
@@ -1095,11 +1262,6 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     player.swing = 0;
     player.smash = 0;
     player.moveX = 0;
-    lastPlayerSide = 1;
-    swingBuffer = 0;
-    smashBuffer = 0;
-    remoteSwingBuffer = 0;
-    remoteSmashBuffer = 0;
     clearSmashFx();
     cpu.x = 0;
     cpu.y = 0;
@@ -1110,6 +1272,12 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     cpu.smashCooldown = 0;
     lastSnapAt = performance.now();
     snapSendTimer = 0;
+    inputSendTimer = 0;
+    pendingGuestSwing = false;
+    pendingGuestJump = false;
+    pendingGuestSmash = false;
+    pendingGuestYaw = 0;
+    pendingGuestPitch = 0;
     onScore(0, 0);
     resetBallForServe();
     syncCamera();
@@ -1123,42 +1291,58 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
 
   const api = {
     enterLobby,
+    setLook(next) {
+      if (sceneMode !== "lobby") return;
+      look = normalizeLook(next);
+      you = replaceAthlete(you, look, youPlate);
+    },
+    preview(frame) {
+      const reframe = ["width", "height", "x", "y", "portrait"].some(key => frame?.[key] !== preview?.[key]);
+      preview = frame;
+      if (reframe) resize();
+    },
     setNames(you, rival) {
       playerName = you || "You";
       opponentName = rival || "CPU";
       refreshNameplates();
     },
     start(options = {}) {
+      scene.fog = matchFog;
+      if (net && net !== options.net) {
+        const previous = net;
+        net = null;
+        previous.close();
+      }
+      receivedLook = false;
+      const alternate = look.color === 1 ? 2 : 1;
+      rival = replaceAthlete(rival, { ...botLook, color: alternate }, rivalPlate);
       sceneMode = "match";
       matchKind = options.mode === "online" ? "online" : "cpu";
+      cpuLevel = CPU_LEVELS[options.difficulty] || CPU_LEVELS.hard;
       netRole = options.role || null;
       net = options.net || null;
       opponentName = options.opponentName || (matchKind === "online" ? "Rival" : "CPU");
       playerName = options.playerName || playerName;
       refreshNameplates();
       disconnectHandled = false;
-      lastSnapAt = performance.now();
-      if (net) net.onMessage(handleNetMessage);
-      if (net) {
-        net.onClose(() => fallbackToCpu("Connection lost · playing CPU"));
-      }
       resetMatch();
-      if (netRole === "guest") {
-        serving = "cpu";
-        resetBallForServe();
-      }
+      updateSkillHud();
       running = true;
       clock.getDelta();
       sfx.unlock();
       sfx.start();
       controls.requestLook();
-      setStatus(
-        serving === "you"
-          ? controls.isTouch
-            ? "Your serve · tap Hit"
-            : "Your serve · right click to hit"
-          : `${opponentName} serve`
-      );
+      // Register after reset: onMessage can synchronously drain queued states.
+      if (net) {
+        const connection = net;
+        connection.onClose(() => {
+          if (net === connection) fallbackToCpu("Connection lost · playing CPU");
+        });
+        connection.send({ t: "look", look });
+        connection.onMessage((message) => {
+          if (net === connection && !matchOver) handleNetMessage(message);
+        });
+      }
       if (netRole === "host") sendSnapshot();
     },
     restart() {
@@ -1176,9 +1360,15 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
         cpuScore,
         phase,
         serving,
+        lastHitter,
+        shotCount,
+        bounceCount,
+        mustBounce: rallyLive && mustBounce(),
+        pointReason,
+        pointScored,
         ball: { ...ball },
-        player: { x: player.x, y: player.y, z: player.z, smashCooldown: player.smashCooldown },
-        cpu: { x: cpu.x, z: cpu.z },
+        player: packActor(player),
+        cpu: packActor(cpu),
         camera: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
         viewMode,
         running,
@@ -1201,6 +1391,8 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
     },
     dispose() {
       running = false;
+      you.dispose();
+      rival.dispose();
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
       renderer.dispose();
@@ -1209,6 +1401,42 @@ export function createGame({ canvas, controls, onScore, onStatus, onSkill, onVie
 
   window.__pickleCourt = api;
   return api;
+}
+
+function shadowTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  const shade = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  shade.addColorStop(0, "#041b22");
+  shade.addColorStop(0.48, "#041b2280");
+  shade.addColorStop(1, "#041b2200");
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(canvas);
+}
+
+function pickleballTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, 512, 256);
+  // Compensate for the sphere's UV compression toward its poles.
+  [4, 7, 9, 9, 7, 4].forEach((count, row) => {
+    const latitude = (row + 1) * Math.PI / 7;
+    for (let i = 0; i < count; i++) {
+      const x = (i + (row % 2 ? 0.28 : 0.72)) * 512 / count;
+      ctx.beginPath();
+      ctx.ellipse(x, latitude * 256 / Math.PI, 10 / Math.sin(latitude), 10, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#213911";
+      ctx.fill();
+    }
+  });
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return map;
 }
 
 function buildCourt(scene) {
@@ -1237,15 +1465,13 @@ function buildCourt(scene) {
   court.receiveShadow = true;
   scene.add(court);
 
-  const kitchenMat = new THREE.MeshLambertMaterial({
-    color: 0x3b86a8,
-    transparent: true,
-    opacity: 0.55,
-  });
+  const kitchenMat = new THREE.MeshLambertMaterial({ map: createKitchenTexture() });
+  const kitchenGeo = new THREE.PlaneGeometry(COURT_W, KITCHEN);
   for (const sign of [-1, 1]) {
-    const kitchen = new THREE.Mesh(new THREE.PlaneGeometry(COURT_W, KITCHEN), kitchenMat);
+    const kitchen = new THREE.Mesh(kitchenGeo, kitchenMat);
     kitchen.rotation.x = -Math.PI / 2;
     kitchen.position.set(0, 0.016, sign * (KITCHEN / 2));
+    kitchen.receiveShadow = true;
     scene.add(kitchen);
   }
 
@@ -1265,8 +1491,6 @@ function buildCourt(scene) {
   addNet(scene);
   addFence(scene);
   addParkProps(scene);
-  addRealisticTrees(scene);
-  return createCourtLife(scene, { createHuman, courtW: COURT_W, halfL: HALF_L });
 }
 
 function createSky() {
@@ -1332,6 +1556,29 @@ function createClouds() {
   return group;
 }
 
+function createKitchenTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = 512;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#459bc0";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Stretch the paint along the court to keep it legible from the baseline.
+  const text = "ORMOC ATHLETE";
+  ctx.font = 'italic 900 100px "Arial Black", Arial, sans-serif';
+  const metrics = ctx.measureText(text);
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.scale(760 / metrics.width, 192 / (metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent));
+  ctx.fillStyle = "#f7f4ea";
+  ctx.fillText(text, -metrics.width / 2, (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2);
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  return map;
+}
+
 function createCourtTexture() {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
@@ -1349,16 +1596,26 @@ function createCourtTexture() {
 }
 
 function addNet(scene) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 32;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, 32, 3);
+  ctx.fillRect(0, 0, 3, 32);
+  const weave = new THREE.CanvasTexture(canvas);
+  weave.wrapS = weave.wrapT = THREE.RepeatWrapping;
+  weave.repeat.set(120, 16);
   const net = new THREE.Mesh(
-    new THREE.PlaneGeometry(COURT_W + 0.2, NET_H - 0.06),
+    new THREE.PlaneGeometry(COURT_W + 0.2, NET_H - 0.05),
     new THREE.MeshBasicMaterial({
+      map: weave,
       color: 0x1c2428,
       transparent: true,
-      opacity: 0.42,
+      depthWrite: false,
       side: THREE.DoubleSide,
     })
   );
-  net.position.set(0, (NET_H - 0.06) / 2, 0);
+  net.position.set(0, (NET_H + 0.01) / 2, 0);
   scene.add(net);
 
   const tape = new THREE.Mesh(
@@ -1382,7 +1639,7 @@ function addFence(scene) {
   const meshMat = new THREE.MeshBasicMaterial({
     color: 0x9aa3a8,
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.095,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
@@ -1390,38 +1647,23 @@ function addFence(scene) {
   const halfL = HALF_L + 2.3;
   const height = 2.4;
 
-  const walls = [
-    { x: 0, z: -halfL, w: halfW * 2, d: 0.04 },
-    { x: 0, z: halfL, w: halfW * 2, d: 0.04 },
-    { x: -halfW, z: 0, w: 0.04, d: halfL * 2 },
-    { x: halfW, z: 0, w: 0.04, d: halfL * 2 },
-  ];
-  for (const wall of walls) {
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(wall.w, height, wall.d), meshMat);
-    panel.position.set(wall.x, height / 2, wall.z);
-    scene.add(panel);
+  // Each side can disappear independently when a camera moves outside the court.
+  scene.userData.fences = [];
+  const pole = new THREE.CylinderGeometry(0.03, 0.035, height, 6);
+  for (const [x, z] of [[0, -halfL], [0, halfL], [-halfW, 0], [halfW, 0]]) {
+    const width = 2 * (x ? halfL : halfW);
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(width, height), meshMat);
+    wall.position.set(x, height / 2, z);
+    if (x) wall.rotation.y = Math.PI / 2;
+    const count = Math.ceil(width / 2.5);
+    const posts = new THREE.InstancedMesh(pole, postMat, count + 1);
+    for (let i = 0; i <= count; i++) {
+      posts.setMatrixAt(i, new THREE.Matrix4().makeTranslation(width * (i / count - 0.5), 0, 0));
+    }
+    wall.add(posts);
+    scene.add(wall);
+    scene.userData.fences.push(wall);
   }
-
-  const spots = [];
-  for (let x = -halfW; x <= halfW + 0.01; x += 2.3) {
-    spots.push([x, -halfL], [x, halfL]);
-  }
-  for (let z = -halfL + 2.3; z <= halfL - 2.3 + 0.01; z += 2.3) {
-    spots.push([-halfW, z], [halfW, z]);
-  }
-  const posts = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(0.04, 0.045, height, 6),
-    postMat,
-    spots.length
-  );
-  const dummy = new THREE.Object3D();
-  spots.forEach(([x, z], i) => {
-    dummy.position.set(x, height / 2, z);
-    dummy.updateMatrix();
-    posts.setMatrixAt(i, dummy.matrix);
-  });
-  posts.instanceMatrix.needsUpdate = true;
-  scene.add(posts);
 }
 
 function addParkProps(scene) {
@@ -1513,429 +1755,4 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
-}
-
-const HUMAN_MATS = new Map();
-const HUMAN_GEOS = new Map();
-
-function humanMat(key, factory) {
-  if (!HUMAN_MATS.has(key)) HUMAN_MATS.set(key, factory());
-  return HUMAN_MATS.get(key);
-}
-
-function humanGeo(key, factory) {
-  if (!HUMAN_GEOS.has(key)) HUMAN_GEOS.set(key, factory());
-  return HUMAN_GEOS.get(key);
-}
-
-function createHuman(outfit) {
-  if (outfit.lite) return createLiteHuman(outfit);
-  const lite = false;
-  const group = new THREE.Group();
-  const skin = new THREE.MeshLambertMaterial({ color: outfit.skin });
-  const jersey = new THREE.MeshLambertMaterial({ color: outfit.jersey });
-  const shorts = new THREE.MeshLambertMaterial({ color: outfit.shorts });
-  const accent = new THREE.MeshLambertMaterial({ color: outfit.accent });
-  const socks = new THREE.MeshLambertMaterial({ color: 0xf4f1ea });
-  const shoes = new THREE.MeshLambertMaterial({ color: 0xf7f7f4 });
-  const sole = new THREE.MeshLambertMaterial({ color: 0x2a2e33 });
-  const hair = new THREE.MeshLambertMaterial({ color: outfit.hair });
-  const eyeWhite = new THREE.MeshLambertMaterial({ color: 0xf7f4ee });
-  const eyeDark = new THREE.MeshLambertMaterial({ color: 0x1b1f24 });
-  const paddleMat = new THREE.MeshLambertMaterial({ color: 0xd6e85c });
-
-  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), shorts);
-  pelvis.scale.set(1.15, 0.7, 0.85);
-  pelvis.position.y = 0.94;
-  group.add(pelvis);
-
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.38, 4, 8), jersey);
-  torso.position.y = 1.32;
-  group.add(torso);
-
-  if (!lite) {
-    const chestStripe = new THREE.Mesh(new THREE.TorusGeometry(0.205, 0.018, 8, 18), accent);
-    chestStripe.rotation.x = Math.PI / 2;
-    chestStripe.position.y = 1.38;
-    group.add(chestStripe);
-  }
-
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.12, 8), skin);
-  neck.position.y = 1.64;
-  group.add(neck);
-
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), skin);
-  head.position.y = 1.86;
-  group.add(head);
-
-  const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.195, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
-    hair
-  );
-  hairCap.position.y = 1.9;
-  group.add(hairCap);
-
-  addFace(group, skin, eyeWhite, eyeDark, lite);
-
-  if (outfit.visor) {
-    const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.21, 0.05, 16, 1, false, 0, Math.PI), accent);
-    visor.rotation.x = Math.PI / 2;
-    visor.position.set(0, 1.9, 0.08);
-    group.add(visor);
-  }
-  if (outfit.headband) {
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.025, 8, 18), accent);
-    band.rotation.x = Math.PI / 2;
-    band.position.y = 1.9;
-    group.add(band);
-  }
-
-  const leftArm = createArm(jersey, skin, accent, false);
-  leftArm.shoulder.position.set(-0.3, 1.5, 0);
-  group.add(leftArm.shoulder);
-
-  const rightArm = createArm(jersey, skin, accent, true);
-  rightArm.shoulder.position.set(0.3, 1.5, 0);
-  group.add(rightArm.shoulder);
-
-  if (outfit.paddle !== false) {
-    const paddle = new THREE.Group();
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.16, 8), sole);
-    const face = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.03, 16), paddleMat);
-    face.rotation.x = Math.PI / 2;
-    face.scale.set(1, 1, 1.25);
-    face.position.y = -0.2;
-    paddle.add(handle, face);
-    paddle.position.set(0, -0.34, 0.05);
-    rightArm.elbow.add(paddle);
-  }
-
-  const leftLeg = createLeg(shorts, skin, socks, shoes, sole);
-  leftLeg.position.set(-0.12, 0.9, 0);
-  group.add(leftLeg);
-  const rightLeg = createLeg(shorts, skin, socks, shoes, sole);
-  rightLeg.position.set(0.12, 0.9, 0);
-  group.add(rightLeg);
-
-  group.traverse((child) => {
-    if (child.isMesh) {
-      child.castShadow = !lite;
-      child.receiveShadow = !lite;
-    }
-  });
-
-  return {
-    group,
-    leftArm: leftArm.shoulder,
-    rightArm: rightArm.shoulder,
-    leftElbow: leftArm.elbow,
-    rightElbow: rightArm.elbow,
-    leftLeg,
-    rightLeg,
-    leftKnee: leftLeg.knee,
-    rightKnee: rightLeg.knee,
-    pose: {
-      leftLegX: 0,
-      rightLegX: 0,
-      leftArmX: -0.42,
-      rightArmX: -0.78,
-      rightArmY: 0.22,
-      rightArmZ: 0.38,
-      leftElbowX: -0.55,
-      rightElbowX: -0.95,
-      bodyX: 0.04,
-      bob: 0,
-    },
-  };
-}
-
-function createLiteHuman(outfit) {
-  const group = new THREE.Group();
-  const body = new THREE.Mesh(
-    mergeColored([
-      { geometry: humanGeo("lite-pelvis", () => new THREE.SphereGeometry(0.2, 7, 5)), color: outfit.shorts, y: 0.94, sx: 1.15, sy: 0.7, sz: 0.85 },
-      { geometry: humanGeo("lite-torso", () => new THREE.CapsuleGeometry(0.2, 0.38, 2, 6)), color: outfit.jersey, y: 1.32 },
-      { geometry: humanGeo("lite-neck", () => new THREE.CylinderGeometry(0.07, 0.08, 0.12, 6)), color: outfit.skin, y: 1.64 },
-      { geometry: humanGeo("lite-head", () => new THREE.SphereGeometry(0.19, 8, 6)), color: outfit.skin, y: 1.86 },
-      {
-        geometry: humanGeo("lite-hair", () => new THREE.SphereGeometry(0.195, 7, 5, 0, Math.PI * 2, 0, Math.PI * 0.58)),
-        color: outfit.hair,
-        y: 1.9,
-      },
-      { geometry: humanGeo("lite-eye", () => new THREE.SphereGeometry(0.028, 5, 4)), color: 0xf7f4ee, x: -0.06, y: 1.88, z: 0.16 },
-      { geometry: humanGeo("lite-eye", () => new THREE.SphereGeometry(0.028, 5, 4)), color: 0xf7f4ee, x: 0.06, y: 1.88, z: 0.16 },
-      { geometry: humanGeo("lite-pupil", () => new THREE.SphereGeometry(0.014, 5, 4)), color: 0x1b1f24, x: -0.06, y: 1.88, z: 0.185 },
-      { geometry: humanGeo("lite-pupil", () => new THREE.SphereGeometry(0.014, 5, 4)), color: 0x1b1f24, x: 0.06, y: 1.88, z: 0.185 },
-      ...(outfit.visor
-        ? [{ geometry: humanGeo("lite-visor", () => new THREE.CylinderGeometry(0.2, 0.21, 0.05, 10, 1, false, 0, Math.PI)), color: outfit.accent, y: 1.9, z: 0.08, rx: Math.PI / 2 }]
-        : []),
-      ...(outfit.headband
-        ? [{ geometry: humanGeo("lite-band", () => new THREE.TorusGeometry(0.185, 0.025, 6, 10)), color: outfit.accent, y: 1.9, rx: Math.PI / 2 }]
-        : []),
-    ]),
-    VERTEX_LAMBERT
-  );
-  group.add(body);
-
-  const leftArm = createLiteArm(outfit, false);
-  leftArm.shoulder.position.set(-0.3, 1.5, 0);
-  group.add(leftArm.shoulder);
-  const rightArm = createLiteArm(outfit, true);
-  rightArm.shoulder.position.set(0.3, 1.5, 0);
-  group.add(rightArm.shoulder);
-
-  const leftLeg = createLiteLeg(outfit);
-  leftLeg.position.set(-0.12, 0.9, 0);
-  group.add(leftLeg);
-  const rightLeg = createLiteLeg(outfit);
-  rightLeg.position.set(0.12, 0.9, 0);
-  group.add(rightLeg);
-
-  group.traverse((child) => {
-    if (child.isMesh) {
-      child.castShadow = false;
-      child.receiveShadow = false;
-    }
-  });
-
-  return {
-    group,
-    leftArm: leftArm.shoulder,
-    rightArm: rightArm.shoulder,
-    leftElbow: leftArm.elbow,
-    rightElbow: rightArm.elbow,
-    leftLeg,
-    rightLeg,
-    leftKnee: leftLeg.knee,
-    rightKnee: rightLeg.knee,
-    pose: {
-      leftLegX: 0,
-      rightLegX: 0,
-      leftArmX: -0.42,
-      rightArmX: -0.78,
-      rightArmY: 0.22,
-      rightArmZ: 0.38,
-      leftElbowX: -0.55,
-      rightElbowX: -0.95,
-      bodyX: 0.04,
-      bob: 0,
-    },
-  };
-}
-
-function createLiteArm(outfit, withBand) {
-  const shoulder = new THREE.Group();
-  const parts = [
-    { geometry: humanGeo("lite-sleeve", () => new THREE.CapsuleGeometry(0.075, 0.12, 2, 6)), color: outfit.jersey, y: -0.12 },
-    { geometry: humanGeo("lite-forearm", () => new THREE.CapsuleGeometry(0.055, 0.16, 2, 6)), color: outfit.skin, y: -0.4 },
-    { geometry: humanGeo("lite-hand", () => new THREE.SphereGeometry(0.055, 6, 5)), color: outfit.skin, y: -0.58 },
-  ];
-  if (withBand) {
-    parts.push({
-      geometry: humanGeo("lite-wrist", () => new THREE.TorusGeometry(0.058, 0.012, 5, 8)),
-      color: outfit.accent,
-      y: -0.5,
-      rx: Math.PI / 2,
-    });
-  }
-  shoulder.add(new THREE.Mesh(mergeColored(parts), VERTEX_LAMBERT));
-  const elbow = new THREE.Group();
-  elbow.position.y = -0.26;
-  shoulder.add(elbow);
-  return { shoulder, elbow };
-}
-
-function createLiteLeg(outfit) {
-  const pivot = new THREE.Group();
-  pivot.add(
-    new THREE.Mesh(
-      mergeColored([
-        { geometry: humanGeo("lite-thigh", () => new THREE.CapsuleGeometry(0.085, 0.16, 2, 6)), color: outfit.shorts, y: -0.16 },
-      ]),
-      VERTEX_LAMBERT
-    )
-  );
-  const knee = new THREE.Group();
-  knee.position.y = -0.34;
-  knee.add(
-    new THREE.Mesh(
-      mergeColored([
-        { geometry: humanGeo("lite-calf", () => new THREE.CapsuleGeometry(0.06, 0.18, 2, 6)), color: outfit.skin, y: -0.08 },
-        { geometry: humanGeo("lite-sock", () => new THREE.CylinderGeometry(0.062, 0.058, 0.16, 6)), color: 0xf4f1ea, y: -0.24 },
-        { geometry: humanGeo("lite-shoe", () => new THREE.SphereGeometry(0.08, 6, 5)), color: 0xf7f7f4, y: -0.36, z: 0.05, sx: 0.9, sy: 0.55, sz: 1.45 },
-        { geometry: humanGeo("lite-sole", () => new THREE.BoxGeometry(0.13, 0.03, 0.24)), color: 0x2a2e33, y: -0.41, z: 0.05 },
-      ]),
-      VERTEX_LAMBERT
-    )
-  );
-  pivot.add(knee);
-  pivot.knee = knee;
-  return pivot;
-}
-
-function addFace(group, skin, eyeWhite, eyeDark, lite = false) {
-  const eyeSeg = lite ? 6 : 10;
-  for (const x of [-0.06, 0.06]) {
-    const white = new THREE.Mesh(
-      lite ? humanGeo("eyeWhite", () => new THREE.SphereGeometry(0.032, 6, 5)) : new THREE.SphereGeometry(0.032, 10, 8),
-      eyeWhite
-    );
-    white.position.set(x, 1.88, 0.16);
-    const pupil = new THREE.Mesh(
-      lite ? humanGeo("eyeDark", () => new THREE.SphereGeometry(0.016, 6, 5)) : new THREE.SphereGeometry(0.016, 8, 8),
-      eyeDark
-    );
-    pupil.position.set(x, 1.88, 0.185);
-    group.add(white, pupil);
-  }
-  if (lite) return;
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.028, eyeSeg, 8), skin);
-  nose.position.set(0, 1.84, 0.18);
-  group.add(nose);
-  for (const x of [-0.18, 0.18]) {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), skin);
-    ear.scale.set(0.55, 1, 0.7);
-    ear.position.set(x, 1.86, 0.01);
-    group.add(ear);
-  }
-}
-
-function createArm(jersey, skin, accent, withBand) {
-  const shoulder = new THREE.Group();
-  const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.12, 3, 6), jersey);
-  sleeve.position.y = -0.12;
-  const elbow = new THREE.Group();
-  elbow.position.y = -0.26;
-  const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.16, 3, 6), skin);
-  forearm.position.y = -0.14;
-  const hand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), skin);
-  hand.position.y = -0.32;
-  elbow.add(forearm, hand);
-  shoulder.add(sleeve, elbow);
-  if (withBand) {
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.012, 6, 12), accent);
-    band.rotation.x = Math.PI / 2;
-    band.position.y = -0.24;
-    elbow.add(band);
-  }
-  return { shoulder, elbow };
-}
-
-function createLeg(shorts, skin, socks, shoes, sole) {
-  const pivot = new THREE.Group();
-  const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.16, 3, 6), shorts);
-  thigh.position.y = -0.16;
-  const knee = new THREE.Group();
-  knee.position.y = -0.34;
-  const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.18, 3, 6), skin);
-  calf.position.y = -0.08;
-  const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.058, 0.16, 10), socks);
-  sock.position.y = -0.24;
-  const shoe = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), shoes);
-  shoe.scale.set(0.9, 0.55, 1.45);
-  shoe.position.set(0, -0.36, 0.05);
-  const shoeSole = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.03, 0.24), sole);
-  shoeSole.position.set(0, -0.41, 0.05);
-  knee.add(calf, sock, shoe, shoeSole);
-  pivot.add(thigh, knee);
-  pivot.knee = knee;
-  return pivot;
-}
-
-function poseAthlete(human, actor, dt) {
-  const pose = human.pose;
-  const walk = actor.moving ? Math.sin((actor.walkTime || 0) * 10.5) : 0;
-  const stride = actor.moving ? Math.abs(Math.sin((actor.walkTime || 0) * 10.5)) : 0;
-  const jumping = (actor.y || 0) > 0.04;
-  const idleWave = Math.sin(performance.now() * 0.0045 + (actor.x || 0));
-  const idle = idleWave * 0.04;
-  let leftLegX = jumping ? -0.85 : walk * 0.72;
-  let rightLegX = jumping ? -0.55 : -walk * 0.72;
-  let leftArmX = -0.38 - walk * 0.95;
-  let rightArmX = -0.82 + walk * 0.8;
-  let rightArmY = 0.18 + idleWave * 0.1;
-  let rightArmZ = 0.42;
-  let leftElbowX = -0.5 - Math.abs(walk) * 0.4;
-  let rightElbowX = -0.92 + idleWave * 0.12;
-  let bodyX = actor.moving ? 0.1 : 0.05 + idle;
-  let bob = jumping ? 0 : actor.moving ? stride * 0.045 : idleWave * 0.014;
-  const acting = actor.smash > 0 || actor.swing > 0;
-
-  if (actor.smash > 0) {
-    const t = 1 - actor.smash / SMASH_TIME;
-    if (t < 0.32) {
-      const wind = t / 0.32;
-      rightArmX = -0.82 - wind * 2.25;
-      rightArmZ = 0.42 + wind * 0.7;
-      rightArmY = 0.18 - wind * 0.25;
-      rightElbowX = -0.92 + wind * 0.55;
-      leftArmX = -0.5 - wind * 0.7;
-      leftElbowX = -0.7;
-      bodyX = -0.1 - wind * 0.14;
-      leftLegX = -0.22;
-      rightLegX = 0.2;
-    } else {
-      const slam = Math.min(1, (t - 0.32) / 0.68);
-      const ease = slam * slam * (3 - 2 * slam);
-      rightArmX = -3.07 + ease * 3.35;
-      rightArmZ = 1.12 - ease * 1.35;
-      rightArmY = -0.07 + ease * 1.15;
-      rightElbowX = -0.37 - ease * 0.2;
-      leftArmX = -1.2 + ease * 0.45;
-      leftElbowX = -0.85 + ease * 0.2;
-      bodyX = 0.26;
-      leftLegX = -0.58;
-      rightLegX = -0.28;
-    }
-    bob = 0;
-  } else if (actor.swing > 0) {
-    const t = 1 - actor.swing / SWING_TIME;
-    const wind = Math.min(1, t / 0.26);
-    const hit = t < 0.26 ? 0 : Math.min(1, (t - 0.26) / 0.74);
-    const arc = Math.sin(hit * Math.PI);
-    rightArmX = -0.82 - wind * 0.55 + hit * 0.85;
-    rightArmY = 0.18 - wind * 1.15 + hit * 2.25;
-    rightArmZ = 0.42 + wind * 0.35 - hit * 0.55;
-    rightElbowX = -0.92 - wind * 0.45 + hit * 0.95;
-    leftArmX = -0.45 - arc * 0.55;
-    leftElbowX = -0.6 - arc * 0.25;
-    bodyX = 0.04 + arc * 0.16;
-    leftLegX = jumping ? -0.7 : -0.16;
-    rightLegX = jumping ? -0.4 : 0.2;
-  }
-
-  const blend = 1 - Math.exp(-(dt || 0.016) * (acting ? 28 : 14));
-  pose.leftLegX += (leftLegX - pose.leftLegX) * blend;
-  pose.rightLegX += (rightLegX - pose.rightLegX) * blend;
-  pose.leftArmX += (leftArmX - pose.leftArmX) * blend;
-  pose.rightArmX += (rightArmX - pose.rightArmX) * blend;
-  pose.rightArmY += (rightArmY - pose.rightArmY) * blend;
-  pose.rightArmZ += (rightArmZ - pose.rightArmZ) * blend;
-  pose.leftElbowX += (leftElbowX - pose.leftElbowX) * blend;
-  pose.rightElbowX += (rightElbowX - pose.rightElbowX) * blend;
-  pose.bodyX += (bodyX - pose.bodyX) * blend;
-  pose.bob += (bob - pose.bob) * blend;
-
-  human.leftLeg.rotation.x = pose.leftLegX;
-  human.rightLeg.rotation.x = pose.rightLegX;
-  human.leftArm.rotation.x = pose.leftArmX;
-  human.leftArm.rotation.z = actor.moving ? 0.12 : 0.08;
-  human.rightArm.rotation.x = pose.rightArmX;
-  human.rightArm.rotation.y = pose.rightArmY;
-  human.rightArm.rotation.z = pose.rightArmZ;
-  human.leftElbow.rotation.x = pose.leftElbowX;
-  human.rightElbow.rotation.x = pose.rightElbowX;
-  human.group.rotation.x = pose.bodyX;
-  human.group.position.y = (actor.y || 0) + pose.bob;
-}
-
-function limb(material, radius, length) {
-  const pivot = new THREE.Group();
-  const mesh = new THREE.Mesh(
-    new THREE.CapsuleGeometry(radius, Math.max(0.05, length - radius * 2), 4, 8),
-    material
-  );
-  mesh.position.y = -length / 2;
-  pivot.add(mesh);
-  return pivot;
 }

@@ -1,8 +1,11 @@
 const MUTE_KEY = "pickleCourt.muted";
+const MUSIC_SRC = "public/bgmusic/xtremefreddy-game-music-loop-6-144641.mp3";
+const MUSIC_VOLUME = 0.32;
 
 let ctx = null;
 let master = null;
 let muted = readMuted();
+let music = null;
 
 function readMuted() {
   try {
@@ -18,6 +21,26 @@ function writeMuted(value) {
   } catch {
     /* Private mode can block storage. */
   }
+}
+
+function ensureMusic() {
+  if (music) return music;
+  music = new Audio(MUSIC_SRC);
+  music.loop = true;
+  music.preload = "auto";
+  music.volume = MUSIC_VOLUME;
+  return music;
+}
+
+function syncMusic() {
+  const track = ensureMusic();
+  track.volume = MUSIC_VOLUME;
+  if (muted) {
+    track.pause();
+    return;
+  }
+  const play = track.play();
+  if (play && typeof play.catch === "function") play.catch(() => {});
 }
 
 function ensure() {
@@ -96,6 +119,7 @@ function noise({ duration, peak = 0.18, hp = 700, lp = 4200, delay = 0 }) {
 export const sfx = {
   unlock() {
     ensure();
+    syncMusic();
   },
   isMuted() {
     return muted;
@@ -104,6 +128,7 @@ export const sfx = {
     muted = Boolean(next);
     writeMuted(muted);
     if (master) master.gain.value = muted ? 0 : 0.72;
+    syncMusic();
     return muted;
   },
   toggleMute() {

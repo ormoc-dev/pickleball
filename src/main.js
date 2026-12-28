@@ -1,36 +1,37 @@
 import { createControls } from "./controls.js";
 import { createGame } from "./game.js";
-import { cancelFindMatch, findMatch } from "./matchmaking.js";
+import { cancelFindMatch, findMatch, watchOnlineCount } from "./matchmaking.js";
+import { createStudio } from "./studio.js";
 import { setupPwaInstall } from "./pwa.js";
-import { sfx } from "./audio.js";
+import { sfx } from "./audio.js?v=7";
 import { createTouchLayout } from "./touch-layout.js";
 import {
   loadCharacterName,
   nameInitials,
-  sanitizeName,
+  loadLook,
+  saveLook,
   saveCharacterName,
 } from "./profile.js";
 
 const canvas = document.getElementById("game-canvas");
 const hud = document.getElementById("hud");
 const lobby = document.getElementById("lobby");
-const nameOverlay = document.getElementById("name-overlay");
-const renameOverlay = document.getElementById("rename-overlay");
+const rules = document.getElementById("rules");
 const searchOverlay = document.getElementById("search-overlay");
 const winOverlay = document.getElementById("win-overlay");
-const nameForm = document.getElementById("name-form");
-const nameInput = document.getElementById("name-input");
-const nameError = document.getElementById("name-error");
-const renameForm = document.getElementById("rename-form");
-const renameInput = document.getElementById("rename-input");
-const renameError = document.getElementById("rename-error");
-const renameCancelBtn = document.getElementById("rename-cancel-btn");
 const profileChip = document.getElementById("profile-chip");
 const profileAvatar = document.getElementById("profile-avatar");
 const profileName = document.getElementById("profile-name");
 const findMatchBtn = document.getElementById("find-match-btn");
+const cpuMatchBtn = document.getElementById("cpu-match-btn");
+const cpuOverlay = document.getElementById("cpu-overlay");
+const cpuCancelBtn = document.getElementById("cpu-cancel-btn");
 const searchCancelBtn = document.getElementById("search-cancel-btn");
+const searchRetryBtn = document.getElementById("search-retry-btn");
+const searchHomeBtn = document.getElementById("search-home-btn");
 const searchLede = document.getElementById("search-lede");
+const searchTitle = document.getElementById("search-title");
+const searchPulse = document.getElementById("search-pulse");
 const againBtn = document.getElementById("again-btn");
 const homeBtn = document.getElementById("home-btn");
 const scoreEl = document.getElementById("score");
@@ -43,6 +44,8 @@ const rivalPointsEl = document.getElementById("rival-points");
 const statusEl = document.getElementById("status");
 const hintEl = document.getElementById("hint");
 const skillEl = document.getElementById("skill");
+const smashBtn = document.getElementById("smash-btn");
+const smashCdEl = smashBtn?.querySelector(".smash-cd");
 const touchControls = document.getElementById("touch-controls");
 const winTitle = document.getElementById("win-title");
 const winLede = document.getElementById("win-lede");
@@ -58,9 +61,12 @@ const settingsButtons = [
 ];
 
 let characterName = loadCharacterName();
+let appearance = loadLook();
 let opponentName = "CPU";
 let opponentRole = "CPU";
 let searching = false;
+let lastMatch = { kind: "online" };
+const CPU_LABELS = { easy: "Easy", hard: "Hard", pro: "Pro" };
 let youScore = 0;
 let rivalScore = 0;
 
@@ -124,8 +130,9 @@ function overlayOpen() {
   return (
     !settingsOverlay.hidden ||
     !searchOverlay.hidden ||
+    !cpuOverlay.hidden ||
     !winOverlay.hidden ||
-    !renameOverlay.hidden ||
+    rules.open ||
     !editBar.hidden
   );
 }
@@ -303,13 +310,27 @@ for (const button of soundButtons) {
 
 renderSoundButtons();
 
+function renderSmashCooldown(cooldown = 0, maxCooldown = 2.2) {
+  if (!smashBtn) return;
+  const remaining = Math.max(0, cooldown);
+  const cooling = remaining > 0.05;
+  smashBtn.classList.toggle("is-cooling", cooling);
+  smashBtn.style.setProperty("--smash-cd", cooling ? String(Math.min(1, remaining / maxCooldown)) : "0");
+  if (smashCdEl) {
+    smashCdEl.hidden = !cooling;
+    smashCdEl.textContent = cooling ? remaining.toFixed(1) : "";
+  }
+  smashBtn.setAttribute(
+    "aria-label",
+    cooling ? `Smash cooling down ${remaining.toFixed(1)} seconds` : "Smash"
+  );
+}
+
 function renderScore(you, rival) {
   youScore = you;
   rivalScore = rival;
-  youRoleEl.textContent = "You";
   youNameEl.textContent = characterName || "Player";
   youPointsEl.textContent = String(you);
-  rivalRoleEl.textContent = opponentRole;
   rivalNameEl.textContent = opponentName;
   rivalPointsEl.textContent = String(rival);
   scoreEl.textContent = `You ${characterName} ${you} · ${opponentRole} ${opponentName} ${rival}`;
@@ -318,14 +339,26 @@ function renderScore(you, rival) {
 const game = createGame({
   canvas,
   controls,
+  appearance,
+  onRoles(serving) {
+    const mine = serving === "you";
+    youRoleEl.textContent = mine ? "You · Server" : "You · Receiver";
+    rivalRoleEl.textContent = `${opponentRole} · ${mine ? "Receiver" : "Server"}`;
+    youRoleEl.classList.toggle("serving", mine);
+    rivalRoleEl.classList.toggle("serving", !mine);
+  },
   onScore(you, rival) {
     renderScore(you, rival);
   },
   onStatus(text) {
     statusEl.textContent = text;
   },
-  onSkill(text) {
+  onSkill(info) {
+    const text = typeof info === "string" ? info : info?.text || "Smash ready";
+    const cooldown = typeof info === "object" ? Number(info.cooldown) || 0 : 0;
+    const maxCooldown = typeof info === "object" ? Number(info.maxCooldown) || 2.2 : 2.2;
     skillEl.textContent = text;
+    renderSmashCooldown(cooldown, maxCooldown);
   },
   onView(mode) {
     for (const button of document.querySelectorAll("#view-switch [data-view]")) {
@@ -342,7 +375,7 @@ const game = createGame({
     hud.hidden = true;
     touchControls.hidden = true;
     winTitle.textContent = youWon ? "You win" : `${opponentName} wins`;
-    winLede.textContent = `Final score ${you} – ${rival}. Ready for another match?`;
+    winLede.textContent = `${you} – ${rival}`;
     winOverlay.hidden = false;
     syncRotateHint();
   },
@@ -353,30 +386,32 @@ function refreshProfile() {
   profileAvatar.textContent = nameInitials(characterName);
 }
 
-function showNameScreen() {
-  document.body.classList.add("is-lobby");
-  document.body.classList.remove("is-playing");
-  lobby.hidden = true;
-  hud.hidden = true;
-  touchControls.hidden = true;
-  winOverlay.hidden = true;
-  searchOverlay.hidden = true;
-  renameOverlay.hidden = true;
-  settingsOverlay.hidden = true;
-  editBar.hidden = true;
-  nameOverlay.hidden = false;
-  nameError.hidden = true;
-  nameInput.value = "";
-  window.setTimeout(() => nameInput.focus(), 50);
-  syncRotateHint();
+const studio = createStudio(game, (result) => {
+  if (result) {
+    characterName = saveCharacterName(result.name);
+    appearance = saveLook(result.look);
+  }
+  showLobby();
+});
+
+let presenceActive = false;
+function showOnline(count) {
+  for (const el of document.querySelectorAll(".presence")) {
+    el.textContent = count == null ? "Online count unavailable" : `${count} online · estimated`;
+    el.classList.toggle("connected", count != null);
+  }
 }
 
 function showLobby() {
   document.body.classList.add("is-lobby");
   document.body.classList.remove("is-playing");
-  nameOverlay.hidden = true;
-  renameOverlay.hidden = true;
+  studio.close();
+  if (!presenceActive) {
+    presenceActive = true;
+    watchOnlineCount(showOnline);
+  }
   searchOverlay.hidden = true;
+  cpuOverlay.hidden = true;
   winOverlay.hidden = true;
   settingsOverlay.hidden = true;
   editBar.hidden = true;
@@ -386,6 +421,7 @@ function showLobby() {
   refreshProfile();
   game.setNames(characterName, "CPU");
   game.enterLobby();
+  renderSmashCooldown(0);
   exitGameFullscreen();
   syncRotateHint();
 }
@@ -394,8 +430,8 @@ function showMatchHud() {
   document.body.classList.remove("is-lobby");
   document.body.classList.add("is-playing");
   lobby.hidden = true;
-  nameOverlay.hidden = true;
   searchOverlay.hidden = true;
+  cpuOverlay.hidden = true;
   winOverlay.hidden = true;
   settingsOverlay.hidden = true;
   editBar.hidden = true;
@@ -411,20 +447,49 @@ function showMatchHud() {
   refreshViewport();
 }
 
-function beginCpuMatch() {
+function beginCpuMatch(difficulty = "hard") {
+  const level = CPU_LABELS[difficulty] ? difficulty : "hard";
+  lastMatch = { kind: "cpu", difficulty: level };
   opponentName = "CPU";
-  opponentRole = "CPU";
+  opponentRole = CPU_LABELS[level];
   game.setNames(characterName, opponentName);
   renderScore(0, 0);
   showMatchHud();
   game.start({
     mode: "cpu",
+    difficulty: level,
     playerName: characterName,
     opponentName,
   });
 }
 
+function showCpuPicker() {
+  cpuOverlay.hidden = false;
+  syncRotateHint();
+}
+
+function setSearchIdle() {
+  searchTitle.textContent = "Finding match…";
+  searchLede.textContent = "Looking for an online opponent.";
+  searchPulse.hidden = false;
+  searchCancelBtn.hidden = false;
+  searchRetryBtn.hidden = true;
+  searchHomeBtn.hidden = true;
+  searchOverlay.classList.remove("is-empty");
+}
+
+function setSearchEmpty() {
+  searchTitle.textContent = "No opponent found";
+  searchLede.textContent = "No online player is available right now.";
+  searchPulse.hidden = true;
+  searchCancelBtn.hidden = true;
+  searchRetryBtn.hidden = false;
+  searchHomeBtn.hidden = false;
+  searchOverlay.classList.add("is-empty");
+}
+
 function beginOnlineMatch(result) {
+  lastMatch = { kind: "online" };
   opponentName = result.opponentName || "Rival";
   opponentRole = "Rival";
   game.setNames(characterName, opponentName);
@@ -444,8 +509,9 @@ async function startFindMatch() {
   searching = true;
   lobby.hidden = true;
   winOverlay.hidden = true;
+  cpuOverlay.hidden = true;
   searchOverlay.hidden = false;
-  searchLede.textContent = "Looking for another player online.";
+  setSearchIdle();
   const result = await findMatch({
     name: characterName,
     onStatus(text) {
@@ -454,49 +520,22 @@ async function startFindMatch() {
   });
   searching = false;
   if (searchOverlay.hidden) return;
-  searchOverlay.hidden = true;
-  if (result) beginOnlineMatch(result);
-  else beginCpuMatch();
-}
-
-function readName(input, errorEl) {
-  const name = sanitizeName(input.value);
-  if (!name) {
-    errorEl.hidden = false;
-    input.focus();
-    return "";
+  if (result) {
+    searchOverlay.hidden = true;
+    beginOnlineMatch(result);
+    return;
   }
-  errorEl.hidden = true;
-  return name;
+  setSearchEmpty();
 }
-
-nameForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const name = readName(nameInput, nameError);
-  if (!name) return;
-  characterName = saveCharacterName(name) || name;
-  showLobby();
-});
 
 profileChip.addEventListener("click", () => {
-  renameOverlay.hidden = false;
-  renameError.hidden = true;
-  renameInput.value = characterName;
-  window.setTimeout(() => renameInput.focus(), 50);
+  lobby.hidden = true;
+  studio.open(appearance, characterName);
 });
 
-renameCancelBtn.addEventListener("click", () => {
-  renameOverlay.hidden = true;
-});
-
-renameForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const name = readName(renameInput, renameError);
-  if (!name) return;
-  characterName = saveCharacterName(name) || name;
-  refreshProfile();
-  game.setNames(characterName, opponentName);
-  renameOverlay.hidden = true;
+document.getElementById("rules-btn").addEventListener("click", () => {
+  document.getElementById("rules-controls").textContent = hintEl.textContent;
+  rules.showModal();
 });
 
 findMatchBtn.addEventListener("click", () => {
@@ -506,6 +545,26 @@ findMatchBtn.addEventListener("click", () => {
   startFindMatch();
 });
 
+cpuMatchBtn.addEventListener("click", () => {
+  sfx.unlock();
+  sfx.ui();
+  showCpuPicker();
+});
+
+cpuCancelBtn.addEventListener("click", () => {
+  cpuOverlay.hidden = true;
+});
+
+for (const button of document.querySelectorAll(".cpu-level-btn")) {
+  button.addEventListener("click", () => {
+    enterMatchScreen();
+    sfx.unlock();
+    sfx.ui();
+    cpuOverlay.hidden = true;
+    beginCpuMatch(button.dataset.level);
+  });
+}
+
 searchCancelBtn.addEventListener("click", () => {
   cancelFindMatch();
   searching = false;
@@ -513,10 +572,22 @@ searchCancelBtn.addEventListener("click", () => {
   showLobby();
 });
 
+searchHomeBtn.addEventListener("click", () => {
+  searchOverlay.hidden = true;
+  showLobby();
+});
+
+searchRetryBtn.addEventListener("click", () => {
+  enterMatchScreen();
+  sfx.ui();
+  startFindMatch();
+});
+
 againBtn.addEventListener("click", () => {
   enterMatchScreen();
   winOverlay.hidden = true;
-  startFindMatch();
+  if (lastMatch.kind === "cpu") beginCpuMatch(lastMatch.difficulty);
+  else startFindMatch();
 });
 
 homeBtn.addEventListener("click", () => {
@@ -542,12 +613,15 @@ canvas.addEventListener("click", () => {
 for (const button of document.querySelectorAll("#view-switch [data-view]")) {
   button.addEventListener("click", () => {
     game.setView(button.dataset.view);
+    closeSettings();
   });
 }
 
 function openSettings() {
   sfx.unlock();
   sfx.ui();
+  const matchSettings = document.getElementById("settings-match");
+  if (matchSettings) matchSettings.hidden = !document.body.classList.contains("is-playing");
   settingsOverlay.hidden = false;
   syncRotateHint();
 }
@@ -597,8 +671,8 @@ document.getElementById("edit-done-btn").addEventListener("click", finishCustomi
 
 game.setView("back");
 
-if (characterName) showLobby();
-else showNameScreen();
+if (characterName && appearance) showLobby();
+else studio.open(null, characterName);
 refreshViewport();
 
 setupPwaInstall({

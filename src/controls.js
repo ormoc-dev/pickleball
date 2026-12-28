@@ -34,7 +34,8 @@ export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBt
   }
 
   function onKeyDown(event) {
-    if (isTypingTarget(event.target)) return;
+    if (!document.body.classList.contains("is-playing") || isTypingTarget(event.target)) return;
+    if (event.target.closest?.(".overlay, .edit-bar")) return;
     keys.add(event.code);
     if (event.code === "Space") {
       event.preventDefault();
@@ -60,7 +61,6 @@ export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBt
   }
 
   function onKeyUp(event) {
-    if (isTypingTarget(event.target)) return;
     keys.delete(event.code);
   }
 
@@ -84,6 +84,7 @@ export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBt
   }
 
   function onCanvasPointerDown(event) {
+    if (!document.body.classList.contains("is-playing")) return;
     if (event.pointerType === "touch" || isTouch) {
       lookPointer = event.pointerId;
       lastLookX = event.clientX;

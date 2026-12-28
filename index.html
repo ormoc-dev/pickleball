@@ -33,9 +33,9 @@
         document.head.prepend(b);
       })();
     </script>
-    <link rel="icon" type="image/png" href="public/icons/icon-192.png" />
-    <link rel="apple-touch-icon" href="public/icons/apple-touch-icon.png" />
-    <link rel="manifest" href="manifest.webmanifest?v=1" />
+    <link rel="icon" type="image/png" sizes="48x48" href="public/icons/favicon.png?v=2" />
+    <link rel="apple-touch-icon" sizes="180x180" href="public/icons/apple-touch-icon.png?v=2" />
+    <link rel="manifest" href="manifest.webmanifest?v=2" />
     <script>
       window.__pwaPrompt = null;
       window.addEventListener("beforeinstallprompt", function (event) {
@@ -44,7 +44,8 @@
         window.dispatchEvent(new Event("pwa-ready"));
       });
     </script>
-    <link rel="stylesheet" href="src/styles/main.css?v=1" />
+    <link rel="stylesheet" href="src/styles/main.css?v=7" />
+    <link rel="stylesheet" href="src/styles/club.css?v=2" />
     <script type="importmap">
       {
         "imports": {
@@ -78,15 +79,11 @@
         </div>
         <p id="score" class="score" hidden>You 0 · CPU 0</p>
       </div>
-      <div class="hud-tools">
-        <div id="view-switch" class="view-switch">
-          <button type="button" data-view="back">Back</button>
-          <button type="button" data-view="front">Front</button>
-          <button type="button" data-view="side">Side</button>
-        </div>
-        <button id="sound-btn-hud" class="sound-btn" type="button">Sound on</button>
-        <button id="settings-btn-hud" class="settings-btn" type="button">Settings</button>
-      </div>
+      <button id="settings-btn-hud" class="settings-btn settings-icon-btn" type="button" aria-label="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.2 7.2 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.55-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94L2.83 14.58a.5.5 0 0 0-.12.64l1.92 3.32c.14.24.43.34.68.22l2.39-.96c.5.39 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .44-.18.49-.42l.36-2.54c.59-.24 1.13-.55 1.63-.94l2.39.96c.25.12.54.02.68-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/>
+        </svg>
+      </button>
       <p id="status" class="status">Find a match to start</p>
       <p id="skill" class="skill">Smash ready</p>
       <p id="hint" class="hint">WASD move · drag look · right click hit · Space jump · E smash · V view</p>
@@ -98,28 +95,84 @@
       </div>
       <button id="hit-btn" class="hit-btn skill-btn" type="button">Hit</button>
       <button id="jump-btn" class="jump-btn skill-btn" type="button">Jump</button>
-      <button id="smash-btn" class="smash-btn skill-btn" type="button">Smash</button>
+      <button id="smash-btn" class="smash-btn skill-btn" type="button" aria-label="Smash">
+        <span class="smash-label">Smash</span>
+        <span class="smash-cd" hidden>0.0</span>
+      </button>
       <div id="look-pad" class="look-pad" aria-hidden="true"></div>
     </div>
 
-    <div id="name-overlay" class="overlay name-overlay" hidden>
-      <form id="name-form" class="panel name-panel">
-        <p class="eyebrow">No account needed</p>
-        <h1>Name your character</h1>
-        <p class="lede">This name shows on the home screen and in matches.</p>
-        <label class="name-label" for="name-input">Character name</label>
-        <input
-          id="name-input"
-          class="name-input"
-          type="text"
-          maxlength="16"
-          autocomplete="nickname"
-          placeholder="Enter a name"
-          required
-        />
-        <p id="name-error" class="name-error" hidden>Enter a character name to continue.</p>
-        <button id="name-save-btn" type="submit">Continue</button>
+    <div id="studio" hidden>
+      <form id="player-form" aria-labelledby="studio-heading">
+        <div class="studio-head">
+          <span class="wordmark">Pickle Court</span>
+          <button type="button" id="studio-cancel" hidden>Cancel</button>
+        </div>
+        <div class="studio-scroll">
+          <ol class="steps"><li>Player</li><li>Style</li><li>Name</li></ol>
+          <h1 id="studio-heading" tabindex="-1">Choose your player</h1>
+          <section id="player-step">
+            <div class="player-options">
+              <button type="button" data-gender="male">
+                <svg viewBox="0 0 128 100" aria-hidden="true">
+                  <path fill="#075d51" d="M11 100q1-19 16-24l23-8h25l24 8q16 5 18 24"/>
+                  <path fill="#dfff64" d="M34 74 21 100h8l12-28m53 2 13 26h-8L87 72"/>
+                  <path fill="#bb714c" d="M49 51h28v18q-9 19-28 0"/>
+                  <path fill="#85462f" d="M49 51h28v12l-17 9-11-8"/>
+                  <path fill="#e2a274" d="M42 24h42l-3 28-12 11h-9L46 52l-5-3-3-11 5 2"/>
+                  <path fill="#122c28" d="m43 40-5-17 6-11L69 6l14 3 7 11-7 10-8-6-21 4-5 13z"/>
+                  <path fill="none" stroke="#4e2f25" stroke-width="3" d="m54 35 9 1m9 0 8-1"/>
+                  <path stroke="#4e2f25" stroke-width="3" d="M60 39v3m15-3v3"/>
+                  <path fill="none" stroke="#85462f" stroke-width="2" d="m68 40 2 7h-4m-5 5q5 4 11 0"/>
+                </svg>
+                Male
+              </button>
+              <button type="button" data-gender="female">
+                <svg viewBox="0 0 128 100" aria-hidden="true">
+                  <path fill="#27212b" d="M81 19Q108 9 106 44t11 30Q87 86 84 41L75 28"/>
+                  <path fill="#cd4c32" d="M18 100q1-21 17-25l20-7h19l20 7q14 5 16 25"/>
+                  <path fill="#fff6d8" d="m31 77 7 23h7l-8-26m59 3-7 23h-7l8-26"/>
+                  <path fill="#bd754e" d="M52 50h23v18l5 2q-17 26-34 0l6-2"/>
+                  <path fill="#824026" d="M52 50h23v13l-15 9-8-8"/>
+                  <path fill="#de9361" d="M42 26h43l-3 18Q71 65 61 63 47 61 43 44z"/>
+                  <path fill="#27212b" d="M43 45q-16-30 11-36 31-9 36 20l-7 18-5-16q-15 0-23-10l-10 9z"/>
+                  <path fill="none" stroke="#532c26" stroke-width="2.5" d="M46 35q4-3 10 0m9 0q5-3 10 0m-29 4 7 1m13 0 7-1"/>
+                  <path fill="none" stroke="#8c402e" stroke-width="2" d="m60 41-2 6h4m-6 5q5 5 11 0"/>
+                  <circle fill="#ffdf85" cx="83" cy="46" r="2.6"/>
+                </svg>
+                Female
+              </button>
+            </div>
+            <p class="studio-note">Both players have the same reach and speed.</p>
+          </section>
+          <section id="style-step" hidden>
+            <div class="style-tabs" role="group" aria-label="Customize">
+              <button type="button" data-tab="face">Face</button>
+              <button type="button" data-tab="hair">Hair</button>
+              <button type="button" data-tab="kit">Outfit</button>
+            </div>
+            <div id="style-options"></div>
+          </section>
+          <section id="name-step" hidden>
+            <label class="name-label" for="name-input">Display name</label>
+            <input id="name-input" class="name-input" type="text" maxlength="16"
+              autocomplete="nickname" placeholder="Your name" aria-describedby="name-error" disabled required />
+            <p id="name-error" class="name-error" hidden>Enter a name to continue.</p>
+            <p class="studio-note">Visible to opponents. Use a nickname, up to 16 characters.</p>
+          </section>
+        </div>
+        <div class="studio-actions">
+          <button id="studio-back" type="button" class="ghost-btn">Back</button>
+          <button id="studio-next" type="submit" disabled>Continue</button>
+        </div>
       </form>
+      <div id="turntable" aria-label="Player preview">
+        <div class="turn-controls">
+          <button type="button" id="turn-left" aria-label="Rotate left">↶</button>
+          <button type="button" id="turn-reset">Front</button>
+          <button type="button" id="turn-right" aria-label="Rotate right">↷</button>
+        </div>
+      </div>
     </div>
 
     <div id="lobby" class="lobby" hidden>
@@ -127,7 +180,7 @@
         <button id="profile-chip" class="profile-chip" type="button">
           <span id="profile-avatar" class="profile-avatar">PC</span>
           <span class="profile-meta">
-            <span class="profile-kicker">Character</span>
+            <span class="profile-kicker">Edit player</span>
             <span id="profile-name" class="profile-name">Player</span>
           </span>
         </button>
@@ -135,7 +188,7 @@
           <button id="settings-btn" class="settings-btn" type="button">Settings</button>
           <button id="install-btn" class="install-btn" type="button">Install</button>
           <button id="sound-btn" class="sound-btn" type="button">Sound on</button>
-          <p class="lobby-brand">Pickle Court</p>
+          <p class="lobby-brand wordmark">Pickle Court</p>
         </div>
       </div>
       <div id="install-hint" class="install-hint" hidden>
@@ -144,38 +197,53 @@
       </div>
       <div class="lobby-bottom">
         <div class="lobby-mode">
-          <p class="eyebrow">Classic</p>
+          <p class="eyebrow">Singles</p>
           <p class="lobby-mode-copy">First to 11 · win by 2</p>
+          <button type="button" id="rules-btn">How to play</button>
         </div>
-        <button id="find-match-btn" class="find-match-btn" type="button">Find Match</button>
+        <div class="play-menu">
+          <p class="presence" title="Estimated active sessions, including you">Connecting…</p>
+          <div class="lobby-actions">
+            <button id="cpu-match-btn" class="cpu-match-btn" type="button">Play CPU</button>
+            <button id="find-match-btn" class="find-match-btn" type="button">Find match</button>
+          </div>
+        </div>
       </div>
     </div>
 
-    <div id="rename-overlay" class="overlay" hidden>
-      <form id="rename-form" class="panel name-panel">
-        <p class="eyebrow">Character</p>
-        <h1>Rename</h1>
-        <label class="name-label" for="rename-input">Character name</label>
-        <input
-          id="rename-input"
-          class="name-input"
-          type="text"
-          maxlength="16"
-          autocomplete="nickname"
-          required
-        />
-        <p id="rename-error" class="name-error" hidden>Enter a character name to continue.</p>
-        <div class="panel-actions">
-          <button id="rename-cancel-btn" class="ghost-btn" type="button">Cancel</button>
-          <button id="rename-save-btn" type="submit">Save</button>
-        </div>
+    <dialog id="rules" class="panel">
+      <form method="dialog">
+        <p class="eyebrow">Singles</p>
+        <h1>How to play</h1>
+        <dl>
+          <dt>Server &amp; receiver</dt>
+          <dd>Serve diagonally from behind the baseline. Start on the right at even scores and the left at odd scores. The serve must land past the kitchen line.</dd>
+          <dt>Two bounces</dt>
+          <dd>The receiver lets the serve bounce. The server lets the return bounce. After that, either player can volley.</dd>
+          <dt>The kitchen</dt>
+          <dd>Don’t hit the ball out of the air while touching the blue strip by the net or its line. You can step in to play a bounce.</dd>
+          <dt>Side out</dt>
+          <dd>Only the server scores. Win as receiver to take the serve. Reach 11 with a two-point lead to win.</dd>
+        </dl>
+        <p id="rules-controls"></p>
+        <button>Got it</button>
       </form>
-    </div>
+    </dialog>
 
     <div id="settings-overlay" class="overlay settings-overlay" hidden>
       <div class="panel settings-panel">
-        <p class="eyebrow">Controls</p>
-        <h1>Settings</h1>
+        <p class="eyebrow">Settings</p>
+        <h1>Controls</h1>
+        <div id="settings-match" class="settings-match" hidden>
+          <p class="settings-label">Camera</p>
+          <div id="view-switch" class="view-switch">
+            <button type="button" data-view="back">Back</button>
+            <button type="button" data-view="front">Front</button>
+            <button type="button" data-view="side">Side</button>
+          </div>
+          <button id="sound-btn-hud" class="sound-btn" type="button">Sound on</button>
+        </div>
+        <h2 class="settings-subhead">Touch controls</h2>
         <label class="settings-row" for="button-size">
           <span>Button size</span>
           <input id="button-size" type="range" min="75" max="140" value="100" />
@@ -202,12 +270,39 @@
       <p class="rotate-hint-copy">Turn your phone sideways to play.</p>
     </div>
 
+    <div id="cpu-overlay" class="overlay" hidden>
+      <div class="panel cpu-panel">
+        <p class="eyebrow">Singles / CPU</p>
+        <h1>Choose a rival</h1>
+        <div class="cpu-levels">
+          <button id="cpu-easy-btn" class="cpu-level-btn" type="button" data-level="easy">
+            <strong>Easy</strong>
+            <span>Slower pace, more time to return</span>
+          </button>
+          <button id="cpu-hard-btn" class="cpu-level-btn" type="button" data-level="hard">
+            <strong>Hard</strong>
+            <span>Faster CPU, sharper shots</span>
+          </button>
+          <button id="cpu-pro-btn" class="cpu-level-btn" type="button" data-level="pro">
+            <strong>Professional</strong>
+            <span>Quick reactions and pressure</span>
+          </button>
+        </div>
+        <button id="cpu-cancel-btn" class="ghost-btn" type="button">Cancel</button>
+      </div>
+    </div>
+
     <div id="search-overlay" class="overlay search-overlay" hidden>
       <div class="panel">
         <p class="eyebrow">Matchmaking</p>
-        <h1>Finding match…</h1>
-        <p class="lede" id="search-lede">Looking for another player online.</p>
-        <div class="search-pulse" aria-hidden="true"></div>
+        <h1 id="search-title">Finding match…</h1>
+        <p class="presence" title="Estimated active sessions, including you">Connecting…</p>
+        <p class="lede" id="search-lede">Looking for an online opponent.</p>
+        <div class="search-pulse" id="search-pulse" aria-hidden="true"></div>
+        <div class="panel-actions search-actions">
+          <button id="search-home-btn" class="ghost-btn" type="button" hidden>Home</button>
+          <button id="search-retry-btn" type="button" hidden>Try again</button>
+        </div>
         <button id="search-cancel-btn" class="ghost-btn" type="button">Cancel</button>
       </div>
     </div>
@@ -224,6 +319,6 @@
       </div>
     </div>
 
-    <script type="module" src="src/main.js?v=1"></script>
+    <script type="module" src="src/main.js?v=8"></script>
   </body>
 </html>
