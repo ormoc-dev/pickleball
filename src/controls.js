@@ -1,3 +1,5 @@
+import { controlBox, gamePointFromEvent, toGameDelta } from "./viewport.js";
+
 const LOOK_SENSITIVITY = 0.0022;
 const TOUCH_LOOK_SENSITIVITY = 0.005;
 
@@ -114,7 +116,8 @@ export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBt
   function onCanvasPointerMove(event) {
     if (!(event.pointerType === "touch" || isTouch)) return;
     if (event.pointerId !== lookPointer) return;
-    applyLook(event.clientX - lastLookX, event.clientY - lastLookY, TOUCH_LOOK_SENSITIVITY);
+    const delta = toGameDelta(event.clientX - lastLookX, event.clientY - lastLookY);
+    applyLook(delta.x, delta.y, TOUCH_LOOK_SENSITIVITY);
     lastLookX = event.clientX;
     lastLookY = event.clientY;
   }
@@ -154,14 +157,16 @@ export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBt
     } catch {
       /* Movement still updates from pointer events on the stick. */
     }
-    const rect = joystick.getBoundingClientRect();
-    setKnob(event.clientX - (rect.left + rect.width / 2), event.clientY - (rect.top + rect.height / 2));
+    const point = gamePointFromEvent(event);
+    const box = controlBox(joystick);
+    setKnob(point.x - (box.left + box.width / 2), point.y - (box.top + box.height / 2));
   }
 
   function onJoystickMove(event) {
     if (event.pointerId !== joystickPointer) return;
-    const rect = joystick.getBoundingClientRect();
-    setKnob(event.clientX - (rect.left + rect.width / 2), event.clientY - (rect.top + rect.height / 2));
+    const point = gamePointFromEvent(event);
+    const box = controlBox(joystick);
+    setKnob(point.x - (box.left + box.width / 2), point.y - (box.top + box.height / 2));
   }
 
   function onJoystickUp(event) {
@@ -182,7 +187,8 @@ export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBt
 
   function onLookMove(event) {
     if (event.pointerId !== lookPointer) return;
-    applyLook(event.clientX - lastLookX, event.clientY - lastLookY, TOUCH_LOOK_SENSITIVITY);
+    const delta = toGameDelta(event.clientX - lastLookX, event.clientY - lastLookY);
+    applyLook(delta.x, delta.y, TOUCH_LOOK_SENSITIVITY);
     lastLookX = event.clientX;
     lastLookY = event.clientY;
   }

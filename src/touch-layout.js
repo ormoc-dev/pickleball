@@ -1,3 +1,5 @@
+import { controlBox, gamePointFromEvent } from "./viewport.js";
+
 const LAYOUT_KEY = "pickleCourt.touchLayout";
 
 const CONTROLS = [
@@ -215,12 +217,13 @@ export function createTouchLayout({
     const id = node.id;
     event.preventDefault();
     event.stopPropagation();
-    const rect = node.getBoundingClientRect();
+    const point = gamePointFromEvent(event);
+    const box = controlBox(node);
     drag = {
       id,
       pointerId: event.pointerId,
-      dx: event.clientX - rect.left,
-      dy: event.clientY - rect.top,
+      dx: point.x - box.left,
+      dy: point.y - box.top,
     };
     try {
       node.setPointerCapture(event.pointerId);
@@ -234,8 +237,9 @@ export function createTouchLayout({
     event.preventDefault();
     const size = controlSize(drag.id);
     const { width, height } = viewSize();
-    const left = clamp(event.clientX - drag.dx, 8, width - size - 8);
-    const top = clamp(event.clientY - drag.dy, 8, height - size - 8);
+    const point = gamePointFromEvent(event);
+    const left = clamp(point.x - drag.dx, 8, width - size - 8);
+    const top = clamp(point.y - drag.dy, 8, height - size - 8);
     store.customized[activeKey] = true;
     store[activeKey][drag.id] = toNorm(drag.id, left, top, store.size);
     apply();

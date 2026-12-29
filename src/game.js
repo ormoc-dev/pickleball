@@ -14,6 +14,7 @@ import { sfx } from "./audio.js?v=7";
 const COURT_W = 6.1;
 const COURT_L = 13.41;
 const HALF_L = COURT_L / 2;
+const CAMERA_KEY = "pickleCourt.cameraDistance";
 const KITCHEN = 2.13;
 const NET_H = 0.88;
 const BALL_R = 0.095;
@@ -60,6 +61,30 @@ const LOW_POWER =
   window.matchMedia("(max-width: 900px)").matches ||
   window.matchMedia("(pointer: coarse)").matches ||
   (navigator.hardwareConcurrency || 8) <= 4;
+
+function clampCameraDistance(value) {
+  const next = Number(value);
+  if (!Number.isFinite(next)) return 0.5;
+  return Math.min(1, Math.max(0, next));
+}
+
+function loadCameraDistance() {
+  try {
+    const raw = localStorage.getItem(CAMERA_KEY);
+    if (raw == null || raw === "") return 0.5;
+    return clampCameraDistance(raw);
+  } catch {
+    return 0.5;
+  }
+}
+
+function saveCameraDistance(value) {
+  try {
+    localStorage.setItem(CAMERA_KEY, String(value));
+  } catch {
+    /* Private mode can block storage. */
+  }
+}
 
 export function createGame({ canvas, controls, appearance, onRoles, onScore, onStatus, onSkill, onView, onWin, onOpponent }) {
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -246,6 +271,7 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
   let pointReason = "";
   let viewMode = "back";
   const viewOrder = ["back", "front", "side"];
+  let cameraDistance = loadCameraDistance();
   let smashFx = 0;
   let camShake = 0;
   const trailPoints = [];
@@ -801,6 +827,17 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     if (onView) onView(viewMode);
   }
 
+  function getCameraDistance() {
+    return cameraDistance;
+  }
+
+  function setCameraDistance(value) {
+    cameraDistance = clampCameraDistance(value);
+    saveCameraDistance(cameraDistance);
+    syncCamera();
+    return cameraDistance;
+  }
+
   function cycleView() {
     const next = viewOrder[(viewOrder.indexOf(viewMode) + 1) % viewOrder.length];
     setView(next);
@@ -808,23 +845,32 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
 
   function syncCamera() {
     if (sceneMode === "lobby") {
+      const nearFar = cameraDistance;
       if (preview) {
         const head = preview.portrait;
-        camera.position.set(0, head ? 1.86 : 1.32, player.z + (head ? 1.45 : 3.35));
+        const dist = THREE.MathUtils.lerp(head ? 1.15 : 2.45, head ? 1.95 : 4.45, nearFar);
+        camera.position.set(0, head ? 1.86 : 1.32, player.z + dist);
         camera.lookAt(0, head ? 1.76 : 1.03, player.z);
       } else {
         const sway = reducedMotion.matches ? 0 : Math.sin(clock.elapsedTime * 0.35) * 0.12;
-        camera.position.set(0.83 + sway, 1.42, player.z + (camera.aspect < 1 ? 2.6 : 2.95));
+        const dist = THREE.MathUtils.lerp(
+          camera.aspect < 1 ? 2.05 : 2.25,
+          camera.aspect < 1 ? 3.45 : 4.15,
+          nearFar
+        );
+        camera.position.set(0.83 + sway, 1.42, player.z + dist);
         camera.lookAt(0, 0.99, player.z);
       }
       return;
     }
     const lookY = 1.15 + player.y * 0.45;
+    const nearFar = cameraDistance;
     if (viewMode === "front") {
+      const frontDist = THREE.MathUtils.lerp(2.0, 4.8, nearFar);
       camera.position.set(
         player.x * 0.25 + Math.sin(player.yaw) * 0.8,
-        THREE.MathUtils.clamp(4.6 - player.pitch * 1.4, 3.4, 6.2),
-        -HALF_L - 3.4
+        THREE.MathUtils.clamp(THREE.MathUtils.lerp(3.8, 5.4, nearFar) - player.pitch * 1.4, 3.2, 6.6),
+        -HALF_L - frontDist
       );
       camera.lookAt(player.x, lookY, player.z - 0.4);
       if (camShake > 0) {
@@ -834,9 +880,10 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
       return;
     }
     if (viewMode === "side") {
+      const sideDist = THREE.MathUtils.lerp(8.4, 16.8, nearFar);
       camera.position.set(
-        COURT_W / 2 + 12.6,
-        THREE.MathUtils.clamp(6.4 - player.pitch * 1.2, 5.4, 7.6),
+        COURT_W / 2 + sideDist,
+        THREE.MathUtils.clamp(THREE.MathUtils.lerp(5.4, 7.4, nearFar) - player.pitch * 1.2, 4.8, 8.2),
         player.z * 0.25 + player.yaw
       );
       camera.lookAt(0, 1.15, player.z * 0.15);
@@ -847,11 +894,16 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
       return;
     }
 
-    const height = THREE.MathUtils.clamp(5.6 - player.pitch * 1.8, 4.2, 7.2);
+    const backDist = THREE.MathUtils.lerp(4.0, 8.8, nearFar);
+    const height = THREE.MathUtils.clamp(
+      THREE.MathUtils.lerp(4.6, 6.6, nearFar) - player.pitch * 1.8,
+      3.6,
+      8.0
+    );
     camera.position.set(
       player.x * 0.35 + Math.sin(player.yaw) * 1.2,
       height,
-      player.z + 6.4
+      player.z + backDist
     );
     camera.lookAt(player.x * 0.25, lookY, player.z - 3.4);
     if (camShake > 0) {
@@ -1380,6 +1432,8 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     },
     setView,
     cycleView,
+    getCameraDistance,
+    setCameraDistance,
     debugSwing() {
       controls.queueSwing();
     },

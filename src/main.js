@@ -1,10 +1,11 @@
 import { createControls } from "./controls.js";
-import { createGame } from "./game.js";
+import { createGame } from "./game.js?v=3";
 import { cancelFindMatch, findMatch, watchOnlineCount } from "./matchmaking.js";
 import { createStudio } from "./studio.js";
 import { setupPwaInstall } from "./pwa.js";
 import { sfx } from "./audio.js?v=7";
 import { createTouchLayout } from "./touch-layout.js";
+import { physicalSize } from "./viewport.js";
 import {
   loadCharacterName,
   nameInitials,
@@ -120,10 +121,50 @@ function isPhoneTouch() {
 }
 
 function isPortraitView() {
-  const vv = window.visualViewport;
-  const width = (vv && vv.width) || window.innerWidth;
-  const height = (vv && vv.height) || window.innerHeight;
+  const { width, height } = physicalSize();
   return height > width;
+}
+
+function isEditableTarget(target) {
+  return Boolean(target?.closest?.("input, textarea, [contenteditable='true']"));
+}
+
+function lockNativeGestures() {
+  const block = (event) => {
+    if (isEditableTarget(event.target)) return;
+    event.preventDefault();
+  };
+  document.addEventListener("contextmenu", block);
+  document.addEventListener("selectstart", block);
+  document.addEventListener("dragstart", block);
+  document.addEventListener("gesturestart", (event) => {
+    event.preventDefault();
+  });
+}
+
+function isHandheldPlay() {
+  return (
+    document.body.classList.contains("is-touch") ||
+    window.matchMedia("(pointer: coarse)").matches ||
+    (navigator.maxTouchPoints > 0 && window.matchMedia("(max-width: 900px)").matches)
+  );
+}
+
+function shouldForceLandscape() {
+  if (!isHandheldPlay()) return false;
+  if (
+    !document.body.classList.contains("is-match-screen") &&
+    !document.body.classList.contains("is-playing")
+  ) {
+    return false;
+  }
+  return isPortraitView();
+}
+
+function syncForcedLandscape() {
+  const force = shouldForceLandscape();
+  document.documentElement.classList.toggle("force-landscape", force);
+  document.body.classList.toggle("force-landscape", force);
 }
 
 function overlayOpen() {
@@ -184,22 +225,20 @@ function isStandaloneDisplay() {
 }
 
 function fillScreenMetrics() {
-  const vv = window.visualViewport;
-  const width = Math.max(
-    1,
-    Math.round((vv && vv.width) || window.innerWidth || document.documentElement.clientWidth)
-  );
-  const height = Math.max(
-    1,
-    Math.round((vv && vv.height) || window.innerHeight || document.documentElement.clientHeight)
-  );
-  document.documentElement.style.setProperty("--app-width", `${width}px`);
-  document.documentElement.style.setProperty("--app-height", `${height}px`);
+  const { width, height } = physicalSize();
+  const force = shouldForceLandscape();
+  const appWidth = force ? height : width;
+  const appHeight = force ? width : height;
+  document.documentElement.style.setProperty("--view-width", `${width}px`);
+  document.documentElement.style.setProperty("--view-height", `${height}px`);
+  document.documentElement.style.setProperty("--app-width", `${appWidth}px`);
+  document.documentElement.style.setProperty("--app-height", `${appHeight}px`);
+  syncForcedLandscape();
 }
 
 async function enterGameFullscreen() {
-  fillScreenMetrics();
   document.body.classList.add("is-match-screen");
+  fillScreenMetrics();
   window.scrollTo(0, 0);
   if (fullscreenElement() || isStandaloneDisplay()) {
     refreshViewport();
@@ -264,9 +303,19 @@ async function preferLandscapePlay() {
       await screen.orientation.lock("landscape");
     }
   } catch {
-    /* Browser play can still rotate by hand. */
+    /* iPhone Safari cannot lock orientation, so the layout rotates in CSS. */
   }
-  syncRotateHint();
+  refreshViewport();
+}
+
+function unlockPlayOrientation() {
+  try {
+    screen.orientation?.unlock?.();
+  } catch {
+    /* Some browsers keep the last orientation lock. */
+  }
+  document.documentElement.classList.remove("force-landscape");
+  document.body.classList.remove("force-landscape");
 }
 
 function enterMatchScreen() {
@@ -285,9 +334,17 @@ function renderSoundButtons() {
   const muted = sfx.isMuted();
   for (const button of soundButtons) {
     if (!button) continue;
-    button.textContent = muted ? "Sound off" : "Sound on";
     button.classList.toggle("is-muted", muted);
     button.setAttribute("aria-pressed", muted ? "true" : "false");
+    button.setAttribute("aria-label", muted ? "Sound off" : "Sound on");
+    if (button.dataset.icon === "sound") {
+      const onIcon = button.querySelector(".sound-on");
+      const offIcon = button.querySelector(".sound-off");
+      if (onIcon) onIcon.toggleAttribute("hidden", muted);
+      if (offIcon) offIcon.toggleAttribute("hidden", !muted);
+    } else {
+      button.textContent = muted ? "Sound off" : "Sound on";
+    }
   }
 }
 
@@ -405,6 +462,7 @@ function showOnline(count) {
 function showLobby() {
   document.body.classList.add("is-lobby");
   document.body.classList.remove("is-playing");
+  document.body.classList.remove("is-settings");
   studio.close();
   if (!presenceActive) {
     presenceActive = true;
@@ -422,6 +480,7 @@ function showLobby() {
   game.setNames(characterName, "CPU");
   game.enterLobby();
   renderSmashCooldown(0);
+  unlockPlayOrientation();
   exitGameFullscreen();
   syncRotateHint();
 }
@@ -610,24 +669,106 @@ canvas.addEventListener("click", () => {
   controls.requestLook();
 });
 
+const cameraDistanceInput = document.getElementById("camera-distance");
+const cameraDistanceValue = document.getElementById("camera-distance-value");
+const settingsRanges = [
+  cameraDistanceInput,
+  document.getElementById("button-size"),
+  document.getElementById("button-opacity"),
+].filter(Boolean);
+
+function paintSettingsRange(input) {
+  const min = Number(input.min);
+  const max = Number(input.max);
+  const span = Math.max(1, max - min);
+  const fill = ((Number(input.value) - min) / span) * 100;
+  input.style.setProperty("--fill", `${fill}%`);
+}
+
+function paintSettingsRanges() {
+  for (const input of settingsRanges) paintSettingsRange(input);
+}
+
+for (const input of settingsRanges) {
+  input.addEventListener("input", () => paintSettingsRange(input));
+}
+
+function cameraDistanceLabel(value) {
+  if (value <= 20) return "Near";
+  if (value >= 80) return "Far";
+  if (value >= 45 && value <= 55) return "Default";
+  return `${value}%`;
+}
+
+function renderCameraDistance() {
+  if (!cameraDistanceInput || typeof game.getCameraDistance !== "function") return;
+  const value = Math.round(game.getCameraDistance() * 100);
+  cameraDistanceInput.value = String(value);
+  if (cameraDistanceValue) cameraDistanceValue.textContent = cameraDistanceLabel(value);
+  paintSettingsRange(cameraDistanceInput);
+}
+
+function setCameraPreview(on) {
+  document.body.classList.toggle("is-camera-preview", Boolean(on));
+}
+
+if (cameraDistanceInput) {
+  cameraDistanceInput.addEventListener("input", () => {
+    const value = Number(cameraDistanceInput.value);
+    if (typeof game.setCameraDistance === "function") game.setCameraDistance(value / 100);
+    if (cameraDistanceValue) cameraDistanceValue.textContent = cameraDistanceLabel(value);
+  });
+  cameraDistanceInput.addEventListener("pointerdown", () => setCameraPreview(true));
+  cameraDistanceInput.addEventListener("keydown", () => setCameraPreview(true));
+  window.addEventListener("pointerup", () => setCameraPreview(false));
+  window.addEventListener("pointercancel", () => setCameraPreview(false));
+  cameraDistanceInput.addEventListener("keyup", () => setCameraPreview(false));
+  cameraDistanceInput.addEventListener("blur", () => setCameraPreview(false));
+}
+
 for (const button of document.querySelectorAll("#view-switch [data-view]")) {
   button.addEventListener("click", () => {
     game.setView(button.dataset.view);
-    closeSettings();
   });
+}
+
+function setSettingsTab(tab) {
+  const playing = document.body.classList.contains("is-playing");
+  const next = tab === "match" && !playing ? "camera" : tab;
+  for (const button of document.querySelectorAll("[data-settings-tab]")) {
+    const on = button.dataset.settingsTab === next;
+    button.classList.toggle("is-active", on);
+    if (on) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  for (const panel of document.querySelectorAll("[data-settings-panel]")) {
+    panel.hidden = panel.dataset.settingsPanel !== next;
+  }
+  const title = document.getElementById("settings-section-title");
+  if (title) {
+    title.textContent =
+      next === "touch" ? "Touch controls" : next === "match" ? "Match" : "Camera";
+  }
 }
 
 function openSettings() {
   sfx.unlock();
   sfx.ui();
-  const matchSettings = document.getElementById("settings-match");
-  if (matchSettings) matchSettings.hidden = !document.body.classList.contains("is-playing");
+  const playing = document.body.classList.contains("is-playing");
+  const matchTab = document.getElementById("settings-match-tab");
+  if (matchTab) matchTab.hidden = !playing;
+  setSettingsTab("camera");
+  renderCameraDistance();
+  paintSettingsRanges();
   settingsOverlay.hidden = false;
+  document.body.classList.add("is-settings");
   syncRotateHint();
 }
 
 function closeSettings() {
   settingsOverlay.hidden = true;
+  document.body.classList.remove("is-settings");
+  document.body.classList.remove("is-camera-preview");
   syncRotateHint();
 }
 
@@ -662,6 +803,12 @@ for (const button of settingsButtons) {
 }
 
 document.getElementById("settings-close-btn").addEventListener("click", closeSettings);
+for (const button of document.querySelectorAll("[data-settings-tab]")) {
+  button.addEventListener("click", () => {
+    sfx.ui();
+    setSettingsTab(button.dataset.settingsTab);
+  });
+}
 document.getElementById("customize-btn").addEventListener("click", startCustomize);
 document.getElementById("reset-layout-btn").addEventListener("click", () => {
   touchLayout.reset();
@@ -670,6 +817,8 @@ document.getElementById("reset-layout-btn").addEventListener("click", () => {
 document.getElementById("edit-done-btn").addEventListener("click", finishCustomize);
 
 game.setView("back");
+
+lockNativeGestures();
 
 if (characterName && appearance) showLobby();
 else studio.open(null, characterName);
