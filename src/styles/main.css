@@ -437,9 +437,11 @@ button {
 .install-btn,
 .sound-btn,
 .settings-btn,
+.shop-btn,
+.mode-btn,
 .install-hint,
 .find-match-btn,
-.cpu-match-btn {
+.lobby-sheet {
   pointer-events: auto;
 }
 
@@ -536,8 +538,13 @@ button {
 }
 
 .install-btn[hidden],
-.install-hint[hidden] {
+.install-hint[hidden],
+.install-alert[hidden] {
   display: none;
+}
+
+.install-alert {
+  z-index: 18;
 }
 
 .install-hint {
@@ -632,8 +639,7 @@ button {
   align-items: stretch;
 }
 
-.find-match-btn,
-.cpu-match-btn {
+.find-match-btn {
   margin: 0;
   min-width: 148px;
   min-height: 58px;
@@ -641,6 +647,13 @@ button {
   border-radius: 18px;
   font-size: 20px;
   letter-spacing: 0.02em;
+}
+
+.mode-btn {
+  width: 58px;
+  height: 58px;
+  min-width: 58px;
+  border-radius: 18px;
 }
 
 .find-match-btn {
@@ -761,6 +774,8 @@ button:focus-visible {
 .look-pad,
 .hit-btn,
 .jump-btn,
+.dink-btn,
+.lob-btn,
 .smash-btn {
   pointer-events: auto;
   position: absolute;
@@ -820,6 +835,24 @@ button:focus-visible {
   right: calc(124px + var(--safe-right));
   bottom: calc(22px + var(--safe-bottom));
   background: #7ee0d6;
+}
+
+.dink-btn {
+  width: 64px;
+  height: 64px;
+  right: calc(214px + var(--safe-right));
+  bottom: calc(22px + var(--safe-bottom));
+  background: #9be7c4;
+  color: #0b352e;
+}
+
+.lob-btn {
+  width: 64px;
+  height: 64px;
+  right: calc(124px + var(--safe-right));
+  bottom: calc(124px + var(--safe-bottom));
+  background: #8ec8f0;
+  color: #0b352e;
 }
 
 .smash-btn {
@@ -1098,6 +1131,33 @@ button:focus-visible {
 
 .settings-actions button {
   margin: 0;
+}
+
+.settings-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-choice button {
+  margin: 0;
+  min-width: 88px;
+  min-height: 42px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: #e7efe8;
+  color: #0b352e;
+  font-weight: 800;
+}
+
+.settings-choice button.is-active {
+  background: #d5f552;
+  color: #13200a;
+}
+
+.settings-fps {
+  margin-top: 4px;
 }
 
 .settings-match {
@@ -1487,13 +1547,18 @@ body.is-touch .view-switch button {
     width: 100%;
   }
 
-  .find-match-btn,
-  .cpu-match-btn {
+  .find-match-btn {
     flex: 1;
     width: auto;
     min-width: 0;
     min-height: 50px;
     font-size: 17px;
+  }
+
+  .mode-btn {
+    width: 50px;
+    height: 50px;
+    min-width: 50px;
   }
 
   .install-hint {
@@ -1515,8 +1580,7 @@ body.is-touch .view-switch button {
     align-items: flex-end;
   }
 
-  .find-match-btn,
-  .cpu-match-btn {
+  .find-match-btn {
     width: auto;
     min-width: 132px;
   }
@@ -1603,10 +1667,15 @@ body.force-landscape .rotate-hint {
     padding: 12px 14px;
   }
 
-  .find-match-btn,
-  .cpu-match-btn {
+  .find-match-btn {
     min-height: 44px;
     font-size: 16px;
+  }
+
+  .mode-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
   }
 
   body.is-touch .hud {

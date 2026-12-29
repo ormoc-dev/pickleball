@@ -11,12 +11,18 @@ function isIos() {
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
 
-export function setupPwaInstall({ installBtn, hintEl, hintTextEl, hintCloseBtn }) {
+export function setupPwaInstall({
+  installBtn,
+  alertEl,
+  hintTextEl,
+  installConfirmBtn,
+  installLaterBtn,
+}) {
   let deferredPrompt = window.__pwaPrompt || null;
 
   function hideInstall() {
-    installBtn.hidden = true;
-    hintEl.hidden = true;
+    if (installBtn) installBtn.hidden = true;
+    hideAlert();
   }
 
   function showInstall() {
@@ -24,12 +30,45 @@ export function setupPwaInstall({ installBtn, hintEl, hintTextEl, hintCloseBtn }
       hideInstall();
       return;
     }
-    installBtn.hidden = false;
+    if (installBtn) installBtn.hidden = false;
   }
 
-  function showHint(text) {
-    hintTextEl.textContent = text;
-    hintEl.hidden = false;
+  function hideAlert() {
+    if (alertEl) alertEl.hidden = true;
+  }
+
+  function showAlert() {
+    if (isStandalone()) {
+      hideInstall();
+      return;
+    }
+    if (hintTextEl) {
+      hintTextEl.textContent = "Install Pickle Court for full-screen play on this device.";
+    }
+    if (alertEl) alertEl.hidden = false;
+    showInstall();
+  }
+
+  async function promptInstall() {
+    if (isStandalone()) {
+      hideInstall();
+      return;
+    }
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      const choice = await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      window.__pwaPrompt = null;
+      if (choice && choice.outcome === "accepted") hideInstall();
+      else hideAlert();
+      return;
+    }
+    if (hintTextEl) {
+      hintTextEl.textContent = isIos()
+        ? "On iPhone or iPad, tap Share, then Add to Home Screen."
+        : "Use the install icon in the browser address bar, or the browser menu Install app.";
+    }
+    if (alertEl) alertEl.hidden = false;
   }
 
   window.addEventListener("beforeinstallprompt", (event) => {
@@ -50,29 +89,22 @@ export function setupPwaInstall({ installBtn, hintEl, hintTextEl, hintCloseBtn }
     hideInstall();
   });
 
-  installBtn.addEventListener("click", async () => {
-    if (isStandalone()) {
-      hideInstall();
-      return;
-    }
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const choice = await deferredPrompt.userChoice;
-      deferredPrompt = null;
-      window.__pwaPrompt = null;
-      if (choice && choice.outcome === "accepted") hideInstall();
-      return;
-    }
-    if (isIos()) {
-      showHint("On iPhone or iPad, tap Share, then Add to Home Screen.");
-      return;
-    }
-    showHint("Use the install icon in the browser address bar, or the browser menu Install app.");
-  });
+  if (installBtn) {
+    installBtn.addEventListener("click", () => {
+      showAlert();
+      promptInstall();
+    });
+  }
 
-  hintCloseBtn.addEventListener("click", () => {
-    hintEl.hidden = true;
-  });
+  if (installConfirmBtn) {
+    installConfirmBtn.addEventListener("click", () => {
+      promptInstall();
+    });
+  }
+
+  if (installLaterBtn) {
+    installLaterBtn.addEventListener("click", hideAlert);
+  }
 
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
@@ -83,5 +115,5 @@ export function setupPwaInstall({ installBtn, hintEl, hintTextEl, hintCloseBtn }
     });
   }
 
-  showInstall();
+  showAlert();
 }

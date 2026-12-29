@@ -240,7 +240,7 @@ button:not(:disabled):active { translate: 0 1px; }
   gap: 8px;
   justify-self: end;
 }
-.profile-chip, .cpu-match-btn, .turn-controls button {
+.profile-chip, .turn-controls button {
   background: #092c26ee;
   border: 1px solid #ffffff38;
 }
@@ -322,7 +322,154 @@ button:not(:disabled):active { translate: 0 1px; }
 }
 .find-match-btn { box-shadow: none; background: var(--grass); color: var(--ink); }
 .find-match-btn:hover { background: #edff93; }
-.cpu-match-btn:hover { background: #125f50; }
+.mode-btn {
+  background: #092c26ee;
+  border: 1px solid #ffffff38;
+  color: #f4f7f2;
+  border-radius: 18px;
+}
+.mode-btn[aria-expanded="true"],
+.shop-btn[aria-expanded="true"] {
+  background: var(--grass);
+  color: #13200a;
+  border-color: #f4ffb0;
+}
+.play-menu {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 0;
+  max-height: 100%;
+}
+.lobby-sheet {
+  margin: 0 0 10px;
+  padding: 12px;
+  border-radius: 16px;
+  background: #092c26ee;
+  border: 1px solid #ffffff38;
+  color: white;
+  min-width: min(360px, 78vw);
+  max-height: calc(100dvh - 168px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.lobby-sheet-kicker {
+  margin: 0 0 8px;
+  font: italic 950 18px/1 var(--display);
+  letter-spacing: -0.04em;
+  text-transform: uppercase;
+}
+.lobby-sheet-label {
+  margin: 10px 0 6px;
+  color: #a6daca;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.map-picks,
+.shop-picks,
+.cpu-picks {
+  display: grid;
+  gap: 8px;
+}
+.map-picks,
+.shop-picks {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.shop-picks {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cpu-picks {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.map-pick,
+.shop-pick,
+.lobby-sheet .cpu-level-btn {
+  margin: 0;
+  min-height: 52px;
+  padding: 8px;
+  border: 1px solid #ffffff2e;
+  border-radius: 12px;
+  background: #0d3a32;
+  color: white;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.map-pick strong,
+.shop-pick strong {
+  font-size: 13px;
+}
+.map-pick span {
+  color: #c5ddd4;
+  font-size: 11px;
+}
+.map-pick.is-active,
+.shop-pick.is-active {
+  background: var(--grass);
+  color: #13200a;
+  border-color: #f4ffb0;
+}
+.map-pick.is-active span {
+  color: #31440f;
+}
+.shop-paddle,
+.shop-ball {
+  display: block;
+}
+.shop-paddle {
+  width: 22px;
+  height: 30px;
+  border-radius: 8px 8px 6px 6px;
+  border: 2px solid #182334;
+  background: #182334;
+  position: relative;
+}
+.shop-paddle::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: -8px;
+  height: 10px;
+  border-radius: 2px;
+  background: #182334;
+}
+.shop-paddle-lime { background: #2f5a16; border-color: #d5f552; }
+.shop-paddle-ember { background: #6b2418; border-color: #ff8a3a; }
+.shop-ball {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #eaff38;
+  box-shadow: inset -3px -3px 0 #0002;
+}
+.shop-ball-white { background: #f4f7ea; }
+.shop-ball-ember { background: #ff8a3a; }
+.lobby-sheet .cpu-level-btn {
+  min-height: 42px;
+  font-weight: 800;
+}
+@media (max-height: 480px) {
+  .lobby-sheet {
+    margin-bottom: 6px;
+    padding: 8px 10px;
+    max-height: calc(100dvh - 132px);
+  }
+  .lobby-sheet-kicker { margin-bottom: 4px; font-size: 16px; }
+  .lobby-sheet-label { margin: 6px 0 4px; }
+  .map-picks, .shop-picks, .cpu-picks { gap: 6px; }
+  .map-pick, .shop-pick, .lobby-sheet .cpu-level-btn {
+    min-height: 40px;
+    padding: 6px;
+  }
+  .shop-paddle { width: 18px; height: 24px; }
+  .shop-paddle::after { left: 6px; right: 6px; bottom: -6px; height: 8px; }
+  .shop-ball { width: 18px; height: 18px; }
+  .play-menu .presence { margin-bottom: 6px; }
+}
 .presence {
   display: flex;
   align-items: center;
@@ -436,6 +583,7 @@ button:not(:disabled):active { translate: 0 1px; }
 .settings-overlay .settings-match .view-switch button,
 .settings-overlay .settings-match .sound-btn,
 .settings-overlay .settings-actions button,
+.settings-overlay .settings-choice button,
 .settings-overlay .ghost-btn {
   background: #e7efe8;
   color: var(--ink);
@@ -443,7 +591,8 @@ button:not(:disabled):active { translate: 0 1px; }
   min-height: 42px;
   padding: 10px 16px;
 }
-.settings-overlay .settings-match .view-switch button.is-active {
+.settings-overlay .settings-match .view-switch button.is-active,
+.settings-overlay .settings-choice button.is-active {
   background: var(--grass);
   color: #1a2208;
 }

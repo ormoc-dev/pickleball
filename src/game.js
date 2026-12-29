@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import { createAthlete } from "./athlete.js";
+import { createAthlete } from "./athlete.js?v=2";
 import { athleteOutfit, normalizeLook } from "./profile.js";
+import { ballLook, loadBall, loadMap, loadPaddle, paddleLook } from "./gear.js";
 import { addGrassTufts, addParkGround, createGrassTexture } from "./court-env.js";
 import { createCrowd } from "./crowd.js";
 import { createTrees } from "./trees.js";
@@ -9,12 +10,15 @@ import { mergeSimple } from "./mesh-merge.js";
 import {
   PLAYER_SPEED, SWING_TIME, SMASH_TIME, moveAthlete, poseAthlete, resetMovement, trackPlay,
 } from "./movement.js";
-import { sfx } from "./audio.js?v=7";
+import { sfx } from "./audio.js?v=9";
 
 const COURT_W = 6.1;
 const COURT_L = 13.41;
 const HALF_L = COURT_L / 2;
 const CAMERA_KEY = "pickleCourt.cameraDistance";
+const GRAPHICS_KEY = "pickleCourt.graphics";
+const FRAME_RATE_KEY = "pickleCourt.frameRate";
+const GRAPHICS_LEVELS = ["low", "medium", "high"];
 const KITCHEN = 2.13;
 const NET_H = 0.88;
 const BALL_R = 0.095;
@@ -86,21 +90,86 @@ function saveCameraDistance(value) {
   }
 }
 
+function defaultGraphics() {
+  return LOW_POWER ? "medium" : "high";
+}
+
+function clampGraphics(value) {
+  return GRAPHICS_LEVELS.includes(value) ? value : defaultGraphics();
+}
+
+function loadGraphics() {
+  try {
+    const raw = localStorage.getItem(GRAPHICS_KEY);
+    if (raw == null || raw === "") return defaultGraphics();
+    return clampGraphics(raw);
+  } catch {
+    return defaultGraphics();
+  }
+}
+
+function saveGraphics(value) {
+  try {
+    localStorage.setItem(GRAPHICS_KEY, value);
+  } catch {
+    /* Private mode can block storage. */
+  }
+}
+
+function clampFrameRate(value) {
+  const next = Number(value);
+  if (next === 30 || next === 60 || next === 0) return next;
+  return 60;
+}
+
+function loadFrameRate() {
+  try {
+    const raw = localStorage.getItem(FRAME_RATE_KEY);
+    if (raw == null || raw === "") return 60;
+    return clampFrameRate(raw);
+  } catch {
+    return 60;
+  }
+}
+
+function saveFrameRate(value) {
+  try {
+    localStorage.setItem(FRAME_RATE_KEY, String(value));
+  } catch {
+    /* Private mode can block storage. */
+  }
+}
+
+function pixelRatioFor(level) {
+  const dpr = window.devicePixelRatio || 1;
+  if (level === "low") return 1;
+  if (level === "medium") return Math.min(dpr, 1.5);
+  return Math.min(dpr, 2);
+}
+
+function shadowSizeFor(level) {
+  if (level === "high") return 2048;
+  if (level === "medium") return 1024;
+  return 512;
+}
+
 export function createGame({ canvas, controls, appearance, onRoles, onScore, onStatus, onSkill, onView, onWin, onOpponent }) {
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let graphicsLevel = loadGraphics();
+  let frameRateCap = loadFrameRate();
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: !LOW_POWER,
+    antialias: true,
     powerPreference: "high-performance",
     alpha: false,
     stencil: false,
   });
-  let pixelRatio = LOW_POWER ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+  let pixelRatio = pixelRatioFor(graphicsLevel);
   renderer.setPixelRatio(pixelRatio);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = LOW_POWER ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = graphicsLevel === "low" ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
-  renderer.shadowMap.enabled = !LOW_POWER;
+  renderer.shadowMap.enabled = graphicsLevel !== "low";
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
@@ -120,6 +189,7 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     swing: 0,
     smash: 0,
     smashCooldown: 0,
+    shotKind: "hit",
   };
   const cpu = {
     x: 0,
@@ -132,16 +202,28 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     swing: 0,
     smash: 0,
     smashCooldown: 0,
+    shotKind: "hit",
   };
   resetMovement(player);
   resetMovement(cpu);
 
   let look = normalizeLook(appearance);
+  let currentMap = loadMap();
+  let currentPaddle = loadPaddle();
+  let currentBall = loadBall();
   let preview = null;
   let lastServer = null;
   let receivedLook = false;
   const botLook = normalizeLook({ gender: "female", skin: 2, hair: 3, color: 1, face: 1, top: 1 });
-  let you = createAthlete(athleteOutfit(look));
+  function outfitFor(baseLook) {
+    const paddle = paddleLook(currentPaddle);
+    return {
+      ...athleteOutfit(baseLook),
+      paddleFace: paddle.face,
+      paddleAccent: paddle.accent,
+    };
+  }
+  let you = createAthlete(outfitFor(look));
   let rival = createAthlete(athleteOutfit(botLook));
   scene.add(you.group, rival.group);
   const youPlate = createNameplate("Player");
@@ -149,8 +231,8 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
   you.group.add(youPlate.sprite);
   rival.group.add(rivalPlate.sprite);
 
-  function replaceAthlete(previous, next, plate) {
-    const athlete = createAthlete(athleteOutfit(next));
+  function replaceAthlete(previous, next, plate, usePlayerGear = false) {
+    const athlete = createAthlete(usePlayerGear ? outfitFor(next) : athleteOutfit(next));
     athlete.group.add(plate.sprite);
     scene.remove(previous.group);
     previous.dispose();
@@ -162,8 +244,8 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
   scene.add(new THREE.AmbientLight(0xfff4df, 0.18));
   const sun = new THREE.DirectionalLight(0xffecd0, 2.08);
   sun.position.set(14, 22, 9);
-  sun.castShadow = !LOW_POWER;
-  sun.shadow.mapSize.set(LOW_POWER ? 512 : 1024, LOW_POWER ? 512 : 1024);
+  sun.castShadow = graphicsLevel !== "low";
+  sun.shadow.mapSize.set(shadowSizeFor(graphicsLevel), shadowSizeFor(graphicsLevel));
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 60;
   sun.shadow.camera.left = -11;
@@ -175,17 +257,29 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
   scene.add(sun);
 
   buildCourt(scene);
+  const parkDecorStart = scene.children.length;
   const updateTrees = createTrees(scene, LOW_POWER);
   const updateTraffic = createTraffic(scene, LOW_POWER);
+  const parkDecor = scene.children.slice(parkDecorStart);
   const crowd = createCrowd(scene, COURT_W, HALF_L, LOW_POWER);
+  const indoorFloor = new THREE.Mesh(
+    new THREE.PlaneGeometry(42, 42),
+    new THREE.MeshLambertMaterial({ color: 0x8a6238 })
+  );
+  indoorFloor.rotation.x = -Math.PI / 2;
+  indoorFloor.position.y = 0.004;
+  indoorFloor.receiveShadow = true;
+  indoorFloor.visible = false;
+  scene.add(indoorFloor);
+  applyMap();
   let parkTime = 0;
 
   const ballMesh = new THREE.Mesh(
     new THREE.SphereGeometry(BALL_R, 24, 16),
     new THREE.MeshStandardMaterial({
       map: pickleballTexture(),
-      color: 0xeaff38,
-      emissive: 0xb5c920,
+      color: ballLook(currentBall).color,
+      emissive: ballLook(currentBall).emissive,
       emissiveIntensity: 0.23,
       roughness: 0.52,
     })
@@ -196,7 +290,7 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
   const ballMarker = new THREE.Mesh(
     new THREE.RingGeometry(0.117, 0.143, 32),
     new THREE.MeshBasicMaterial({
-      color: 0xf4ff6a,
+      color: ballLook(currentBall).marker,
       transparent: true,
       opacity: 0.55,
       depthWrite: false,
@@ -205,6 +299,7 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
   );
   ballMarker.rotation.x = -Math.PI / 2;
   scene.add(ballMarker);
+  applyBall();
 
   const contactMap = shadowTexture();
   function contactShadow(size) {
@@ -252,6 +347,33 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
   );
   smashBurst.visible = false;
   scene.add(smashBurst);
+  const hitBurst = new THREE.Mesh(
+    new THREE.RingGeometry(0.12, 0.155, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0xf4ff8a,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0,
+      side: THREE.DoubleSide,
+    })
+  );
+  hitBurst.visible = false;
+  scene.add(hitBurst);
+  const hitSparks = [];
+  for (let i = 0; i < 8; i += 1) {
+    const spark = new THREE.Mesh(
+      new THREE.SphereGeometry(0.028, 6, 4),
+      new THREE.MeshBasicMaterial({
+        color: 0xfff4b0,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0,
+      })
+    );
+    spark.visible = false;
+    scene.add(spark);
+    hitSparks.push({ mesh: spark, vx: 0, vy: 0, vz: 0 });
+  }
   const clock = new THREE.Clock();
   let running = false;
   let matchOver = false;
@@ -273,6 +395,9 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
   const viewOrder = ["back", "front", "side"];
   let cameraDistance = loadCameraDistance();
   let smashFx = 0;
+  let hitFx = 0;
+  let ballPunch = 0;
+  let lastShotKind = "hit";
   let camShake = 0;
   const trailPoints = [];
   let sceneMode = "lobby";
@@ -290,6 +415,8 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     swing: false,
     jump: false,
     smash: false,
+    dink: false,
+    lob: false,
     yaw: 0,
     pitch: 0,
   };
@@ -298,6 +425,8 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
   let pendingGuestSwing = false;
   let pendingGuestJump = false;
   let pendingGuestSmash = false;
+  let pendingGuestDink = false;
+  let pendingGuestLob = false;
   let pendingGuestYaw = 0;
   let pendingGuestPitch = 0;
   let disconnectHandled = false;
@@ -421,7 +550,8 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
       actor.z = sign * (HALF_L + (server ? 0.55 : 0.15));
       actor.facing = sign > 0 ? Math.PI : 0;
       actor.y = actor.vy = actor.swing = actor.smash = actor.volleyTime = 0;
-      actor.swingBuffer = actor.smashBuffer = 0;
+      actor.swingBuffer = actor.smashBuffer = actor.dinkBuffer = actor.lobBuffer = 0;
+      actor.shotKind = "hit";
       resetMovement(actor);
       actor.inKitchen = false;
     }
@@ -430,7 +560,15 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     setStatus(serveStatus());
   }
 
-  function shotAim(from, dir, smash) {
+  function shotKindOf(kind) {
+    return kind === "smash" || kind === "dink" || kind === "lob" ? kind : "hit";
+  }
+
+  function shotAim(from, dir, kind = "hit") {
+    const shot = shotKindOf(kind);
+    const smash = shot === "smash";
+    const dink = shot === "dink";
+    const lob = shot === "lob";
     const isServe = phase === "serve";
     const actor = from === "you" ? player : cpu;
     const bot = from === "cpu" && matchKind === "cpu";
@@ -452,43 +590,89 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
 
     // Solve the arc to the intended first bounce. Lift low contacts enough
     // to clear the tape without driving high volleys beyond the baseline.
-    const depth = isServe ? 4.95 : smash ? 4.4 : 4.9 + jitter;
+    const depth = isServe ? 4.95 : smash ? 4.4 : dink ? 2.28 : lob ? 5.55 : 4.9 + jitter;
     const distance = Math.abs(ball.z) + depth;
-    const speed = smash ? 13.2 : isServe ? 9.1 : bot ? 8.7 : 9.4;
+    const speed = smash ? 13.2 : dink ? 5.5 : lob ? 6.8 : isServe ? 9.1 : bot ? 8.7 : 9.4;
     const fraction = Math.abs(ball.z) / distance;
     const lineY = ball.y + (BALL_R - ball.y) * fraction;
-    const lift = Math.max(0, NET_H + BALL_R + 0.12 - lineY);
+    const lift = Math.max(0, NET_H + BALL_R + (lob ? 0.55 : 0.12) - lineY);
     const clearTime = Math.sqrt((2 * lift) / (-GRAVITY * fraction * (1 - fraction)));
-    const flight = Math.max(distance / speed, Math.min(clearTime, 1.45));
+    const flight = Math.max(
+      distance / speed,
+      Math.min(clearTime, lob ? 1.95 : 1.45),
+      lob ? 1.28 : 0
+    );
     ball.vx = (targetX - ball.x) / flight;
     ball.vz = dir * distance / flight;
     ball.vy = (BALL_R - ball.y) / flight - GRAVITY * flight / 2;
   }
 
-  function startRally(from, dir, smash = false) {
-    shotAim(from, dir, smash);
+  function startRally(from, dir, kind = "hit") {
+    const shot = shotKindOf(kind);
+    shotAim(from, dir, shot);
     lastHitter = from;
+    lastShotKind = shot;
     rallyLive = true;
     shotCount += 1;
     bounceCount = 0;
     cpuSwingTimer = cpuLevel.reaction;
     cpuMissed = false;
     phase = "rally";
-    playShotFx(smash);
+    playShotFx(shot);
     setStatus(rallyStatus());
   }
 
-  function playShotFx(smash) {
+  function burstSparks(kind) {
+    const palette = {
+      smash: 0xffc44d,
+      dink: 0xb8ffd8,
+      lob: 0xb7e4ff,
+      hit: 0xf4ff8a,
+    };
+    const color = palette[kind] || palette.hit;
+    const speed = kind === "smash" ? 3.4 : kind === "lob" ? 2.1 : kind === "dink" ? 1.3 : 2.2;
+    hitSparks.forEach((spark, i) => {
+      const angle = (i / hitSparks.length) * Math.PI * 2;
+      spark.vx = Math.cos(angle) * speed;
+      spark.vy = (kind === "lob" ? 2.4 : 1.2) + (i % 3) * 0.35;
+      spark.vz = Math.sin(angle) * speed * 0.7;
+      spark.mesh.material.color.setHex(color);
+      spark.mesh.position.set(ball.x, ball.y, ball.z);
+      spark.mesh.visible = true;
+      spark.mesh.material.opacity = 0.9;
+    });
+  }
+
+  function playShotFx(kind = "hit") {
+    const shot = shotKindOf(kind === true ? "smash" : kind === false ? "hit" : kind);
     clearSmashFx();
-    if (!smash || reducedMotion.matches) return;
-    smashFx = 0.5;
-    camShake = 0.09;
-    ballMarker.material.color.setHex(0xffc44d);
+    if (reducedMotion.matches) return;
+    lastShotKind = shot;
+    hitFx = shot === "smash" ? 0.42 : shot === "dink" ? 0.28 : 0.34;
+    ballPunch = shot === "smash" ? 0.28 : shot === "dink" ? 0.1 : shot === "lob" ? 0.16 : 0.18;
+    hitBurst.visible = true;
+    hitBurst.position.set(ball.x, ball.y, ball.z);
+    hitBurst.lookAt(camera.position);
+    hitBurst.scale.setScalar(shot === "smash" ? 0.85 : 0.62);
+    hitBurst.material.opacity = shot === "dink" ? 0.55 : 0.82;
+    hitBurst.material.color.setHex(
+      shot === "smash" ? 0xffc44d : shot === "dink" ? 0xb8ffd8 : shot === "lob" ? 0x9fd8ff : 0xf4ff8a
+    );
+    burstSparks(shot);
+    ballMarker.material.color.setHex(
+      shot === "smash" ? 0xffc44d : shot === "dink" ? 0xb8ffd8 : shot === "lob" ? 0x9fd8ff : 0xf4ff6a
+    );
+    if (shot !== "smash") {
+      smashFx = shot === "hit" ? 0.22 : 0.16;
+      return;
+    }
+    smashFx = 0.55;
+    camShake = 0.11;
     smashBurst.visible = true;
     smashBurst.position.set(ball.x, ball.y, ball.z);
     smashBurst.lookAt(camera.position);
-    smashBurst.scale.setScalar(0.7);
-    smashBurst.material.opacity = 0.75;
+    smashBurst.scale.setScalar(0.78);
+    smashBurst.material.opacity = 0.88;
   }
 
   function markBounce() {
@@ -499,40 +683,82 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
 
   function clearSmashFx() {
     smashFx = 0;
+    hitFx = 0;
+    ballPunch = 0;
     ballMesh.material.emissiveIntensity = 0.23;
+    ballMesh.scale.set(1, 1, 1);
     ballMarker.material.color.setHex(0xf4ff6a);
     smashBurst.visible = false;
     smashBurst.material.opacity = 0;
+    hitBurst.visible = false;
+    hitBurst.material.opacity = 0;
     for (const ghost of smashTrail) {
       ghost.visible = false;
       ghost.material.opacity = 0;
+    }
+    for (const spark of hitSparks) {
+      spark.mesh.visible = false;
+      spark.mesh.material.opacity = 0;
     }
     trailPoints.length = 0;
   }
 
   function updateSmashFx(dt) {
-    if (smashFx <= 0) return;
-    smashFx = Math.max(0, smashFx - dt);
-    trailPoints.unshift({ x: ball.x, y: ball.y, z: ball.z });
-    if (trailPoints.length > smashTrail.length) trailPoints.pop();
-    smashTrail.forEach((ghost, i) => {
-      const point = trailPoints[i];
-      if (!point || smashFx <= 0) {
-        ghost.visible = false;
-        return;
+    ballPunch = Math.max(0, ballPunch - dt * 1.8);
+    const squash = 1 + ballPunch;
+    ballMesh.scale.set(squash, 1 / Math.sqrt(squash), squash);
+    if (hitFx > 0) {
+      hitFx = Math.max(0, hitFx - dt);
+      if (hitBurst.visible) {
+        hitBurst.scale.addScalar(dt * (lastShotKind === "smash" ? 7.4 : 5.2));
+        hitBurst.material.opacity = Math.max(0, hitBurst.material.opacity - dt * 3.6);
+        hitBurst.lookAt(camera.position);
+        if (hitBurst.material.opacity <= 0.02) hitBurst.visible = false;
       }
-      ghost.visible = true;
-      ghost.position.set(point.x, point.y, point.z);
-      ghost.material.opacity = (1 - i / smashTrail.length) * smashFx;
-    });
-    if (smashBurst.visible) {
-      smashBurst.scale.addScalar(dt * 6.5);
-      smashBurst.material.opacity = Math.max(0, smashBurst.material.opacity - dt * 4);
-      smashBurst.lookAt(camera.position);
-      if (smashBurst.material.opacity <= 0.02) smashBurst.visible = false;
+      for (const spark of hitSparks) {
+        if (!spark.mesh.visible) continue;
+        spark.vy -= 6.5 * dt;
+        spark.mesh.position.x += spark.vx * dt;
+        spark.mesh.position.y += spark.vy * dt;
+        spark.mesh.position.z += spark.vz * dt;
+        spark.mesh.material.opacity = Math.max(0, spark.mesh.material.opacity - dt * 2.8);
+        if (spark.mesh.material.opacity <= 0.02) spark.mesh.visible = false;
+      }
     }
-    ballMesh.material.emissiveIntensity = 0.23 + smashFx;
-    if (smashFx <= 0) clearSmashFx();
+    if (smashFx <= 0 && hitFx <= 0 && ballPunch <= 0) {
+      if (hitBurst.visible || smashBurst.visible) clearSmashFx();
+      else {
+        ballMesh.material.emissiveIntensity = 0.23;
+        ballMesh.scale.set(1, 1, 1);
+        ballMarker.material.color.setHex(0xf4ff6a);
+      }
+      return;
+    }
+    if (smashFx > 0) {
+      smashFx = Math.max(0, smashFx - dt);
+      trailPoints.unshift({ x: ball.x, y: ball.y, z: ball.z });
+      if (trailPoints.length > smashTrail.length) trailPoints.pop();
+      smashTrail.forEach((ghost, i) => {
+        const point = trailPoints[i];
+        if (!point || smashFx <= 0) {
+          ghost.visible = false;
+          return;
+        }
+        ghost.visible = true;
+        ghost.position.set(point.x, point.y, point.z);
+        ghost.material.color.setHex(
+          lastShotKind === "dink" ? 0xc9ffe4 : lastShotKind === "lob" ? 0xc5ebff : lastShotKind === "smash" ? 0xfff1a8 : 0xf7ffb0
+        );
+        ghost.material.opacity = (1 - i / smashTrail.length) * smashFx * (lastShotKind === "smash" ? 1 : 0.7);
+      });
+      if (smashBurst.visible) {
+        smashBurst.scale.addScalar(dt * 6.8);
+        smashBurst.material.opacity = Math.max(0, smashBurst.material.opacity - dt * 4);
+        smashBurst.lookAt(camera.position);
+        if (smashBurst.material.opacity <= 0.02) smashBurst.visible = false;
+      }
+    }
+    ballMesh.material.emissiveIntensity = 0.23 + Math.max(smashFx, hitFx) * (lastShotKind === "smash" ? 1.15 : 0.7);
   }
 
   function awardPoint(winner, reason) {
@@ -592,7 +818,16 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     return null;
   }
 
-  function tryHit(who, smash = false) {
+  function playShotSound(kind) {
+    if (kind === "smash" && typeof sfx.smash === "function") sfx.smash();
+    else if (kind === "dink" && typeof sfx.dink === "function") sfx.dink();
+    else if (kind === "lob" && typeof sfx.lob === "function") sfx.lob();
+    else if (typeof sfx.hit === "function") sfx.hit();
+  }
+
+  function tryHit(who, kind = "hit") {
+    const shot = kind === true ? "smash" : shotKindOf(kind);
+    const smash = shot === "smash";
     if (!canReach(who, smash)) return false;
     const actor = who === "you" ? player : cpu;
     const fault = volleyFault(actor);
@@ -605,15 +840,14 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     if (rallyLive && !bounceCount) actor.volleyTime = 0.2;
     actor.swing = smash ? SMASH_TIME : SWING_TIME;
     actor.smash = smash ? SMASH_TIME : 0;
+    actor.shotKind = phase === "serve" ? "hit" : shot;
     actor.hitSide = (ball.x - actor.x) * Math.cos(actor.facing)
       - (ball.z - actor.z) * Math.sin(actor.facing) < -0.1 ? -1 : 1;
     actor.hitHeight = ball.y - actor.y;
     if (smash && actor.y < 0.05) actor.vy = JUMP_SPEED * 0.78;
-    startRally(who, who === "you" ? -1 : 1, smash);
-    if (smash) {
-      actor.smashCooldown = SMASH_COOLDOWN;
-      sfx.smash();
-    } else sfx.hit();
+    startRally(who, who === "you" ? -1 : 1, actor.shotKind);
+    if (smash) actor.smashCooldown = SMASH_COOLDOWN;
+    playShotSound(actor.shotKind);
     return true;
   }
 
@@ -771,8 +1005,11 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     // Roll once per opportunity, not once per frame within paddle range.
     cpuMissed = Math.random() < cpuLevel.missChance * (shotCount === 1 ? 0.45 : 1);
     if (cpuMissed) return;
-    const smash = canReach("cpu", true) && Math.random() < cpuLevel.smashChance;
-    tryHit("cpu", smash);
+    let kind = "hit";
+    if (canReach("cpu", true) && Math.random() < cpuLevel.smashChance) kind = "smash";
+    else if (bounceCount && Math.abs(cpu.z) < KITCHEN + 1.6 && Math.random() < 0.26) kind = "dink";
+    else if ((Math.abs(cpu.x) > 2 || ball.y > 1.55) && Math.random() < 0.16) kind = "lob";
+    tryHit("cpu", kind);
   }
 
   function syncActors(dt) {
@@ -836,6 +1073,60 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     saveCameraDistance(cameraDistance);
     syncCamera();
     return cameraDistance;
+  }
+
+  function refreshMaterials() {
+    scene.traverse((object) => {
+      const material = object.material;
+      if (!material) return;
+      const list = Array.isArray(material) ? material : [material];
+      for (const item of list) item.needsUpdate = true;
+    });
+  }
+
+  function applyGraphics() {
+    pixelRatio = pixelRatioFor(graphicsLevel);
+    const shadows = graphicsLevel !== "low";
+    renderer.shadowMap.enabled = shadows;
+    sun.castShadow = shadows;
+    const shadowSize = shadowSizeFor(graphicsLevel);
+    if (sun.shadow.mapSize.x !== shadowSize) {
+      sun.shadow.mapSize.set(shadowSize, shadowSize);
+      if (sun.shadow.map) {
+        sun.shadow.map.dispose();
+        sun.shadow.map = null;
+      }
+    }
+    renderer.toneMapping =
+      graphicsLevel === "low" ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    refreshMaterials();
+    resize();
+  }
+
+  function getGraphics() {
+    return graphicsLevel;
+  }
+
+  function setGraphics(level) {
+    graphicsLevel = clampGraphics(level);
+    saveGraphics(graphicsLevel);
+    applyGraphics();
+    return graphicsLevel;
+  }
+
+  function getFrameRate() {
+    return frameRateCap;
+  }
+
+  function setFrameRate(value) {
+    frameRateCap = clampFrameRate(value);
+    saveFrameRate(frameRateCap);
+    lastTickAt = 0;
+    return frameRateCap;
+  }
+
+  function getFps() {
+    return currentFps;
   }
 
   function cycleView() {
@@ -918,7 +1209,7 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     if (phase === "serve") {
       if (serving !== who) return;
       if (actions.swing) tryHit(who);
-      else if (actions.smash && who === "you") setStatus(serveStatus());
+      else if ((actions.smash || actions.dink || actions.lob) && who === "you") setStatus(serveStatus());
       return;
     }
     if (!rallyLive || lastHitter === who) return;
@@ -926,13 +1217,17 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     actor.swingBuffer = actions.swing ? HIT_BUFFER : Math.max(0, actor.swingBuffer - dt);
     actor.smashBuffer = actions.smash && actor.smashCooldown <= 0
       ? SMASH_BUFFER : Math.max(0, actor.smashBuffer - dt);
+    actor.dinkBuffer = actions.dink ? HIT_BUFFER : Math.max(0, (actor.dinkBuffer || 0) - dt);
+    actor.lobBuffer = actions.lob ? HIT_BUFFER : Math.max(0, (actor.lobBuffer || 0) - dt);
     // Only a direct, in-range swing can fault. An early tap may wait for
     // the bounce, but must never create an automatic illegal volley.
     const fault = volleyFault(actor);
-    if ((actor.swingBuffer > 0 && (!fault || actions.swing) && tryHit(who)) ||
-        (actor.smashBuffer > 0 && (!fault || actions.smash) && tryHit(who, true))) {
-      actor.swingBuffer = actor.smashBuffer = 0;
-    } else if (who === "you" && (actions.swing || actions.smash)) {
+    if ((actor.smashBuffer > 0 && (!fault || actions.smash) && tryHit(who, "smash")) ||
+        (actor.lobBuffer > 0 && (!fault || actions.lob) && tryHit(who, "lob")) ||
+        (actor.dinkBuffer > 0 && (!fault || actions.dink) && tryHit(who, "dink")) ||
+        (actor.swingBuffer > 0 && (!fault || actions.swing) && tryHit(who))) {
+      actor.swingBuffer = actor.smashBuffer = actor.dinkBuffer = actor.lobBuffer = 0;
+    } else if (who === "you" && (actions.swing || actions.smash || actions.dink || actions.lob)) {
       if (fault) setStatus(rallyStatus());
       else if (actions.smash && actor.smashCooldown > 0) setStatus("Smash cooling down");
       else if (actions.smash && ball.y < 0.75) setStatus("Low ball · use Hit");
@@ -940,14 +1235,24 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     }
   }
 
+  function consumeControl(name) {
+    return typeof controls[name] === "function" ? Boolean(controls[name]()) : false;
+  }
+
   function captureLocalActions() {
-    const look = controls.consumeLook();
-    const move = controls.getMove();
-    const swing = controls.consumeSwing();
-    const jump = controls.consumeJump();
-    const smash = controls.consumeSmash();
-    const view = controls.consumeViewCycle();
-    return { look, move, swing, jump, smash, view };
+    const look = typeof controls.consumeLook === "function"
+      ? controls.consumeLook()
+      : { yaw: 0, pitch: 0 };
+    const move = typeof controls.getMove === "function"
+      ? controls.getMove()
+      : { x: 0, z: 0 };
+    const swing = consumeControl("consumeSwing");
+    const jump = consumeControl("consumeJump");
+    const smash = consumeControl("consumeSmash");
+    const dink = consumeControl("consumeDink");
+    const lob = consumeControl("consumeLob");
+    const view = consumeControl("consumeViewCycle");
+    return { look, move, swing, jump, smash, dink, lob, view };
   }
 
   function applyYouControl(actions, dt) {
@@ -976,7 +1281,7 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     remoteInput.jump = false;
     applyJumpPhysics(cpu, dt);
     handleHitInput("cpu", remoteInput, dt);
-    remoteInput.swing = remoteInput.smash = false;
+    remoteInput.swing = remoteInput.smash = remoteInput.dink = remoteInput.lob = false;
   }
 
   function packActor(actor) {
@@ -997,6 +1302,7 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
       hitHeight: actor.hitHeight,
       smash: actor.smash,
       smashCooldown: actor.smashCooldown || 0,
+      shotKind: actor.shotKind || "hit",
       walkTime: actor.walkTime || 0,
       moving: actor.moving,
       moveX: actor.moveX || 0,
@@ -1020,6 +1326,7 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
       matchOver,
       status: statusText,
       ball: { ...ball },
+      shotKind: lastShotKind,
       player: packActor(player),
       cpu: packActor(cpu),
     });
@@ -1053,14 +1360,14 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     mirrorActor(player, data.cpu);
     mirrorActor(cpu, data.player);
     if (player.swing > 0.2 && lastGuestYouSwing <= 0.2) {
-      playShotFx(player.smash > 0.2);
-      if (player.smash > 0.2) sfx.smash();
-      else sfx.hit();
+      const kind = player.shotKind || (player.smash > 0.2 ? "smash" : data.shotKind) || "hit";
+      playShotFx(kind);
+      playShotSound(kind);
     }
     if (cpu.swing > 0.2 && lastGuestCpuSwing <= 0.2) {
-      playShotFx(cpu.smash > 0.2);
-      if (cpu.smash > 0.2) sfx.smash();
-      else sfx.hit();
+      const kind = cpu.shotKind || (cpu.smash > 0.2 ? "smash" : data.shotKind) || "hit";
+      playShotFx(kind);
+      playShotSound(kind);
     }
     if (lastGuestVy < -0.4 && ball.vy > 0.2 && ball.y < 0.45) {
       markBounce();
@@ -1120,6 +1427,8 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
       if (msg.swing) remoteInput.swing = true;
       if (msg.jump) remoteInput.jump = true;
       if (msg.smash) remoteInput.smash = true;
+      if (msg.dink) remoteInput.dink = true;
+      if (msg.lob) remoteInput.lob = true;
       return;
     }
     if (msg.t === "state" && netRole === "guest") {
@@ -1159,6 +1468,49 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     }
   }
 
+  function applyBall() {
+    const ball = ballLook(currentBall);
+    ballMesh.material.color.setHex(ball.color);
+    ballMesh.material.emissive.setHex(ball.emissive);
+    ballMarker.material.color.setHex(ball.marker);
+  }
+
+  function applyMap() {
+    const club = currentMap === "club";
+    const sky = scene.userData.sky;
+    if (sky?.material?.uniforms) {
+      sky.material.uniforms.topColor.value.setHex(club ? 0x2a3d4a : 0x4f97c8);
+      sky.material.uniforms.bottomColor.value.setHex(club ? 0x8aa0a8 : 0xd7ecf6);
+    }
+    scene.background.setHex(club ? 0x6d838c : 0x8ec4de);
+    if (scene.userData.clouds) scene.userData.clouds.visible = !club;
+    if (scene.userData.grass) scene.userData.grass.visible = !club;
+    indoorFloor.visible = club;
+    for (const child of scene.children) {
+      if (child.userData?.parkGround) child.visible = !club;
+    }
+    for (const item of parkDecor) item.visible = !club;
+    const courtFill = club ? "#2f7a4a" : "#2b6f96";
+    const kitchenFill = club ? "#1f5c38" : "#459bc0";
+    const kitchenText = club ? "CLUB COURT" : "ORMOC ATHLETE";
+    if (scene.userData.court) {
+      scene.userData.court.material.map?.dispose();
+      scene.userData.court.material.map = createCourtTexture(courtFill);
+      scene.userData.court.material.needsUpdate = true;
+    }
+    if (scene.userData.kitchens) {
+      const kitchenMap = createKitchenTexture(kitchenFill, kitchenText);
+      for (const kitchen of scene.userData.kitchens) {
+        if (kitchen.material.map && kitchen.material.map !== kitchenMap) kitchen.material.map.dispose();
+        kitchen.material.map = kitchenMap;
+        kitchen.material.needsUpdate = true;
+      }
+    }
+    matchFog.color.setHex(club ? 0x8aa0a8 : 0xb7d4e4);
+    lobbyFog.color.setHex(club ? 0x7f969c : 0xb2d6d4);
+    if (scene.fog) scene.fog.color.copy(scene.fog === matchFog ? matchFog.color : lobbyFog.color);
+  }
+
   function enterLobby() {
     scene.fog = lobbyFog;
     clearSmashFx();
@@ -1194,102 +1546,120 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     syncCamera();
   }
 
-  let fpsFrames = 0;
-  let fpsTime = 0;
+  let lastTickAt = 0;
+  let fpsMeterFrames = 0;
+  let fpsMeterTime = 0;
+  let currentFps = 0;
   let hidden = document.hidden;
 
   document.addEventListener("visibilitychange", () => {
     hidden = document.hidden;
-    if (!hidden) clock.getDelta();
+    if (!hidden) {
+      clock.getDelta();
+      lastTickAt = 0;
+    }
   });
 
-  function tick() {
+  function tick(now = performance.now()) {
     raf = requestAnimationFrame(tick);
-    if (hidden) return;
-    const dt = Math.min(clock.getDelta(), 0.05);
-    fpsFrames += 1;
-    fpsTime += dt;
-    if (fpsTime >= 1.2) {
-      const fps = fpsFrames / fpsTime;
-      fpsFrames = 0;
-      fpsTime = 0;
-      if (fps < 42 && pixelRatio > 1) {
-        pixelRatio = 1;
-        resize();
+    try {
+      if (hidden) return;
+      if (frameRateCap > 0 && lastTickAt) {
+        const minDelta = 1000 / frameRateCap;
+        if (now - lastTickAt < minDelta - 1) return;
       }
-    }
+      lastTickAt = now;
+      const dt = Math.min(clock.getDelta(), 0.05);
+      fpsMeterFrames += 1;
+      fpsMeterTime += dt;
+      if (fpsMeterTime >= 0.5) {
+        currentFps = fpsMeterFrames / fpsMeterTime;
+        fpsMeterFrames = 0;
+        fpsMeterTime = 0;
+      }
 
-    if (sceneMode === "lobby") {
-      player.facing = preview?.angle ?? 0.35;
-    } else if (running && !matchOver) {
-      if (netRole === "guest") {
-        const actions = captureLocalActions();
-        if (actions.view) cycleView();
-        if (actions.swing) pendingGuestSwing = true;
-        if (actions.jump) pendingGuestJump = true;
-        if (actions.smash) pendingGuestSmash = true;
-        pendingGuestYaw += actions.look.yaw;
-        pendingGuestPitch += actions.look.pitch;
-        inputSendTimer -= dt;
-        if (net && inputSendTimer <= 0) {
-          inputSendTimer = 1 / 30;
-          net.send({
-            t: "in",
-            x: actions.move.x,
-            z: actions.move.z,
-            yaw: pendingGuestYaw,
-            pitch: pendingGuestPitch,
-            swing: pendingGuestSwing,
-            jump: pendingGuestJump,
-            smash: pendingGuestSmash,
-          });
-          pendingGuestSwing = false;
-          pendingGuestJump = false;
-          pendingGuestSmash = false;
-          pendingGuestYaw = 0;
-          pendingGuestPitch = 0;
-        }
-        updateSkillHud();
-        if (performance.now() - lastSnapAt > 15000) {
-          fallbackToCpu("Connection lost · playing CPU");
-        }
-      } else {
-        const actions = captureLocalActions();
-        applyYouControl(actions, dt);
-        if (matchKind === "online" && netRole === "host") updateRemote(dt);
-        else updateCpu(dt);
-        updateBall(dt);
-        trackPlay(player, ball, rallyLive, dt);
-        trackPlay(cpu, ball, rallyLive, dt);
-        if (phase === "point" && !matchOver) {
-          pointTimer -= dt;
-          if (pointTimer <= 0) resetBallForServe();
-        }
-        if (matchKind === "online" && netRole === "host") {
-          snapSendTimer -= dt;
-          if (snapSendTimer <= 0 || matchOver) {
-            snapSendTimer = 1 / 24;
-            sendSnapshot();
+      if (sceneMode === "lobby") {
+        player.facing = preview?.angle ?? 0.35;
+      } else if (running && !matchOver) {
+        if (netRole === "guest") {
+          const actions = captureLocalActions();
+          if (actions.view) cycleView();
+          if (actions.swing) pendingGuestSwing = true;
+          if (actions.jump) pendingGuestJump = true;
+          if (actions.smash) pendingGuestSmash = true;
+          if (actions.dink) pendingGuestDink = true;
+          if (actions.lob) pendingGuestLob = true;
+          pendingGuestYaw += actions.look.yaw;
+          pendingGuestPitch += actions.look.pitch;
+          inputSendTimer -= dt;
+          if (net && inputSendTimer <= 0) {
+            inputSendTimer = 1 / 30;
+            net.send({
+              t: "in",
+              x: actions.move.x,
+              z: actions.move.z,
+              yaw: pendingGuestYaw,
+              pitch: pendingGuestPitch,
+              swing: pendingGuestSwing,
+              jump: pendingGuestJump,
+              smash: pendingGuestSmash,
+              dink: pendingGuestDink,
+              lob: pendingGuestLob,
+            });
+            pendingGuestSwing = false;
+            pendingGuestJump = false;
+            pendingGuestSmash = false;
+            pendingGuestDink = false;
+            pendingGuestLob = false;
+            pendingGuestYaw = 0;
+            pendingGuestPitch = 0;
+          }
+          updateSkillHud();
+          if (performance.now() - lastSnapAt > 15000) {
+            fallbackToCpu("Connection lost · playing CPU");
+          }
+        } else {
+          const actions = captureLocalActions();
+          applyYouControl(actions, dt);
+          if (matchKind === "online" && netRole === "host") updateRemote(dt);
+          else updateCpu(dt);
+          updateBall(dt);
+          trackPlay(player, ball, rallyLive, dt);
+          trackPlay(cpu, ball, rallyLive, dt);
+          if (phase === "point" && !matchOver) {
+            pointTimer -= dt;
+            if (pointTimer <= 0) resetBallForServe();
+          }
+          if (matchKind === "online" && netRole === "host") {
+            snapSendTimer -= dt;
+            if (snapSendTimer <= 0 || matchOver) {
+              snapSendTimer = 1 / 24;
+              sendSnapshot();
+            }
           }
         }
+      } else if (netRole === "guest" && snapshot) {
+        applyJumpPhysics(player, dt);
       }
-    } else if (netRole === "guest" && snapshot) {
-      applyJumpPhysics(player, dt);
-    }
 
-    camShake = Math.max(0, camShake - dt);
-    const parkDt = reducedMotion.matches ? 0 : dt;
-    parkTime += parkDt;
-    syncActors(dt);
-    syncCamera();
-    updateTrees(parkDt);
-    updateTraffic(parkDt);
-    crowd.update(parkDt, parkTime, camera, sceneMode === "match", ball);
-    for (const wall of scene.userData.fences) {
-      const { x, z } = wall.position;
-      wall.visible = x ? camera.position.x * x < x * x : camera.position.z * z < z * z;
+      camShake = Math.max(0, camShake - dt);
+      const parkDt = reducedMotion.matches ? 0 : dt;
+      parkTime += parkDt;
+      syncActors(dt);
+      syncCamera();
+      if (currentMap === "park") {
+        updateTrees(parkDt);
+        updateTraffic(parkDt);
+      }
+      crowd.update(parkDt, parkTime, camera, sceneMode === "match", ball);
+      for (const wall of scene.userData.fences) {
+        const { x, z } = wall.position;
+        wall.visible = x ? camera.position.x * x < x * x : camera.position.z * z < z * z;
+      }
+      renderer.render(scene, camera);
+    } catch (error) {
+      console.error(error);
     }
-    renderer.render(scene, camera);
   }
 
   function resetMatch() {
@@ -1303,7 +1673,7 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     lastGuestVy = lastGuestYouSwing = lastGuestCpuSwing = 0;
     lastGuestPhase = "serve";
     remoteInput.x = remoteInput.z = remoteInput.yaw = remoteInput.pitch = 0;
-    remoteInput.jump = remoteInput.swing = remoteInput.smash = false;
+    remoteInput.jump = remoteInput.swing = remoteInput.smash = remoteInput.dink = remoteInput.lob = false;
     player.x = 0;
     player.y = 0;
     player.vy = 0;
@@ -1328,6 +1698,8 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     pendingGuestSwing = false;
     pendingGuestJump = false;
     pendingGuestSmash = false;
+    pendingGuestDink = false;
+    pendingGuestLob = false;
     pendingGuestYaw = 0;
     pendingGuestPitch = 0;
     onScore(0, 0);
@@ -1346,7 +1718,31 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     setLook(next) {
       if (sceneMode !== "lobby") return;
       look = normalizeLook(next);
-      you = replaceAthlete(you, look, youPlate);
+      you = replaceAthlete(you, look, youPlate, true);
+    },
+    getMap() {
+      return currentMap;
+    },
+    setMap(id) {
+      currentMap = id === "club" ? "club" : "park";
+      applyMap();
+      return currentMap;
+    },
+    getPaddle() {
+      return currentPaddle;
+    },
+    setPaddle(id) {
+      currentPaddle = paddleLook(id).id;
+      you = replaceAthlete(you, look, youPlate, true);
+      return currentPaddle;
+    },
+    getBall() {
+      return currentBall;
+    },
+    setBall(id) {
+      currentBall = ballLook(id).id;
+      applyBall();
+      return currentBall;
     },
     preview(frame) {
       const reframe = ["width", "height", "x", "y", "portrait"].some(key => frame?.[key] !== preview?.[key]);
@@ -1359,6 +1755,11 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
       refreshNameplates();
     },
     start(options = {}) {
+      if (options.map) currentMap = options.map === "club" ? "club" : "park";
+      if (options.paddle) currentPaddle = paddleLook(options.paddle).id;
+      if (options.ball) currentBall = ballLook(options.ball).id;
+      applyMap();
+      applyBall();
       scene.fog = matchFog;
       if (net && net !== options.net) {
         const previous = net;
@@ -1368,6 +1769,7 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
       receivedLook = false;
       const alternate = look.color === 1 ? 2 : 1;
       rival = replaceAthlete(rival, { ...botLook, color: alternate }, rivalPlate);
+      you = replaceAthlete(you, look, youPlate, true);
       sceneMode = "match";
       matchKind = options.mode === "online" ? "online" : "cpu";
       cpuLevel = CPU_LEVELS[options.difficulty] || CPU_LEVELS.hard;
@@ -1413,6 +1815,7 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
         phase,
         serving,
         lastHitter,
+        lastShotKind,
         shotCount,
         bounceCount,
         mustBounce: rallyLive && mustBounce(),
@@ -1426,6 +1829,12 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
         running,
         matchOver,
         pixelRatio,
+        graphics: graphicsLevel,
+        frameRate: frameRateCap,
+        fps: currentFps,
+        map: currentMap,
+        paddle: currentPaddle,
+        ball: currentBall,
         calls: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
       };
@@ -1434,14 +1843,25 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     cycleView,
     getCameraDistance,
     setCameraDistance,
+    getGraphics,
+    setGraphics,
+    getFrameRate,
+    setFrameRate,
+    getFps,
     debugSwing() {
-      controls.queueSwing();
+      controls.queueSwing?.();
     },
     debugJump() {
-      controls.queueJump();
+      controls.queueJump?.();
     },
     debugSmash() {
-      controls.queueSmash();
+      controls.queueSmash?.();
+    },
+    debugDink() {
+      controls.queueDink?.();
+    },
+    debugLob() {
+      controls.queueLob?.();
     },
     dispose() {
       running = false;
@@ -1494,8 +1914,12 @@ function pickleballTexture() {
 }
 
 function buildCourt(scene) {
-  scene.add(createSky());
-  scene.add(createClouds());
+  const sky = createSky();
+  const clouds = createClouds();
+  scene.add(sky);
+  scene.add(clouds);
+  scene.userData.sky = sky;
+  scene.userData.clouds = clouds;
 
   const grassMat = new THREE.MeshLambertMaterial({
     map: createGrassTexture(),
@@ -1504,6 +1928,7 @@ function buildCourt(scene) {
   grass.rotation.x = -Math.PI / 2;
   grass.receiveShadow = true;
   scene.add(grass);
+  scene.userData.grass = grass;
 
   addParkGround(scene, COURT_W, COURT_L);
   if (!LOW_POWER) addGrassTufts(scene, COURT_W, HALF_L);
@@ -1511,22 +1936,25 @@ function buildCourt(scene) {
   const court = new THREE.Mesh(
     new THREE.PlaneGeometry(COURT_W, COURT_L),
     new THREE.MeshLambertMaterial({
-      map: createCourtTexture(),
+      map: createCourtTexture("#2b6f96"),
     })
   );
   court.rotation.x = -Math.PI / 2;
   court.position.y = 0.012;
   court.receiveShadow = true;
   scene.add(court);
+  scene.userData.court = court;
 
-  const kitchenMat = new THREE.MeshLambertMaterial({ map: createKitchenTexture() });
+  const kitchenMat = new THREE.MeshLambertMaterial({ map: createKitchenTexture("#459bc0", "ORMOC ATHLETE") });
   const kitchenGeo = new THREE.PlaneGeometry(COURT_W, KITCHEN);
+  scene.userData.kitchens = [];
   for (const sign of [-1, 1]) {
     const kitchen = new THREE.Mesh(kitchenGeo, kitchenMat);
     kitchen.rotation.x = -Math.PI / 2;
     kitchen.position.set(0, 0.016, sign * (KITCHEN / 2));
     kitchen.receiveShadow = true;
     scene.add(kitchen);
+    scene.userData.kitchens.push(kitchen);
   }
 
   const lineGeo = mergeSimple([
@@ -1610,16 +2038,15 @@ function createClouds() {
   return group;
 }
 
-function createKitchenTexture() {
+function createKitchenTexture(fill = "#459bc0", text = "ORMOC ATHLETE") {
   const canvas = document.createElement("canvas");
   canvas.width = 1024;
   canvas.height = 512;
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#459bc0";
+  ctx.fillStyle = fill;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   // Stretch the paint along the court to keep it legible from the baseline.
-  const text = "ORMOC ATHLETE";
   ctx.font = 'italic 900 100px "Arial Black", Arial, sans-serif';
   const metrics = ctx.measureText(text);
   ctx.translate(canvas.width / 2, canvas.height / 2);
@@ -1633,12 +2060,12 @@ function createKitchenTexture() {
   return map;
 }
 
-function createCourtTexture() {
+function createCourtTexture(fill = "#2b6f96") {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 512;
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#2b6f96";
+  ctx.fillStyle = fill;
   ctx.fillRect(0, 0, 256, 512);
   for (let i = 0; i < 900; i += 1) {
     ctx.fillStyle = `rgba(255,255,255,${Math.random() * 0.05})`;
@@ -1683,7 +2110,7 @@ function addNet(scene) {
   for (const x of [-COURT_W / 2 - 0.12, COURT_W / 2 + 0.12]) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 1.08, 8), postMat);
     post.position.set(x, 0.54, 0);
-    post.castShadow = !LOW_POWER;
+    post.castShadow = true;
     scene.add(post);
   }
 }

@@ -144,6 +144,7 @@ export function addParkGround(scene, courtW, courtL) {
   worn.rotation.x = -Math.PI / 2;
   worn.position.y = 0.006;
   worn.receiveShadow = true;
+  worn.userData.parkGround = true;
   scene.add(worn);
 
   const dirt = new THREE.Mesh(
@@ -155,6 +156,7 @@ export function addParkGround(scene, courtW, courtL) {
   dirt.rotation.x = -Math.PI / 2;
   dirt.position.y = 0.008;
   dirt.receiveShadow = true;
+  dirt.userData.parkGround = true;
   scene.add(dirt);
 }
 
@@ -194,6 +196,7 @@ export function addGrassTufts(scene, courtW, halfL) {
   }
   meshA.count = placed;
   meshA.instanceMatrix.needsUpdate = true;
+  meshA.userData.parkGround = true;
   scene.add(meshA);
 }
 

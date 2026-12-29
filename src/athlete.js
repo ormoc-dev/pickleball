@@ -386,26 +386,28 @@ function arm(upper, lower, look, s) {
   }
 }
 
-function paddle(part, { accent, jersey }) {
+function paddle(part, { accent, jersey, paddleFace, paddleAccent }) {
+  const trim = paddleAccent ?? accent;
+  const face = paddleFace ?? INK;
   part.loft(INK, [[-474, 24, 24, 30], [-435, 21, 21, 30], [-298, 20, 20, 30], [-288, 25, 25, 30]]);
-  part.loft(accent, [[-457, 25, 25, 30], [-443, 24, 24, 30]]);
+  part.loft(trim, [[-457, 25, 25, 30], [-443, 24, 24, 30]]);
   // Rounded, bevelled edge guard around a graphite face. Cant the blade in the grip.
   const outline = [[-781, 65], [-778, 94], [-768, 108], [-745, 117], [-707, 119],
     [-553, 117], [-524, 106], [-502, 78], [-475, 36], [-458, 25]];
   function blade(x, y, z) {
     return [0.8 * x + 0.6 * z, y, 30 - 0.6 * x + 0.8 * z];
   }
-  part.grid(INK, 12, outline.length, (u, j) => {
+  part.grid(face, 12, outline.length, (u, j) => {
     const [y, w] = outline[j];
     return blade(w * power(Math.sin(TAU * u), 0.32), y, 14 * power(Math.cos(TAU * u), 0.32));
   }, true, true);
   for (const s of [-1, 1]) {
-    part.grid((u, j) => j === 0 || j === 8 ? accent : mix(INK, jersey, 0.24), 4, 9, (u, j) => {
+    part.grid((u, j) => j === 0 || j === 8 ? trim : mix(face, jersey, 0.24), 4, 9, (u, j) => {
       const [y, w] = outline[j];
       return blade((u * 2 - 1) * (w - 8), y + (j === 0 ? 5 : 0), 14.5 * s);
     }, false, false, s < 0);
     for (const y of [-697, -644]) {
-      part.grid(accent, 2, 2, (u, j) =>
+      part.grid(trim, 2, 2, (u, j) =>
         blade((u - 0.5) * 162, y + Math.abs(u - 0.5) * 82 + j * 26, 15 * s), false, false, s < 0);
     }
   }

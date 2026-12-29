@@ -5,7 +5,13 @@ const MUSIC_VOLUME = 0.32;
 let ctx = null;
 let master = null;
 let muted = readMuted();
-let music = null;
+let unlocked = false;
+let musicBuffer = null;
+let musicSource = null;
+let musicGain = null;
+let musicOffset = 0;
+let musicStartedAt = 0;
+let musicLoading = null;
 
 function readMuted() {
   try {
@@ -23,24 +29,100 @@ function writeMuted(value) {
   }
 }
 
-function ensureMusic() {
-  if (music) return music;
-  music = new Audio(MUSIC_SRC);
-  music.loop = true;
-  music.preload = "auto";
-  music.volume = MUSIC_VOLUME;
-  return music;
+function hideMediaChrome() {
+  const session = navigator.mediaSession;
+  if (!session) return;
+  try {
+    session.metadata = null;
+    session.playbackState = "none";
+  } catch {
+    /* Some browsers lock media session fields. */
+  }
+}
+
+function decodeAudio(audioCtx, data) {
+  return new Promise((resolve, reject) => {
+    const copy = data.slice(0);
+    const maybePromise = audioCtx.decodeAudioData(copy, resolve, reject);
+    if (maybePromise && typeof maybePromise.then === "function") {
+      maybePromise.then(resolve, reject);
+    }
+  });
+}
+
+function loadMusic() {
+  if (musicBuffer) return Promise.resolve(musicBuffer);
+  if (musicLoading) return musicLoading;
+  const audioCtx = ensure();
+  if (!audioCtx) return Promise.resolve(null);
+  musicLoading = fetch(new URL(MUSIC_SRC, document.baseURI))
+    .then((response) => {
+      if (!response.ok) throw new Error("music missing");
+      return response.arrayBuffer();
+    })
+    .then((data) => decodeAudio(audioCtx, data))
+    .then((buffer) => {
+      musicBuffer = buffer;
+      return buffer;
+    })
+    .catch(() => {
+      musicLoading = null;
+      return null;
+    });
+  return musicLoading;
+}
+
+function stopMusicSource() {
+  if (!musicSource) return;
+  try {
+    musicSource.stop();
+  } catch {
+    /* Already stopped. */
+  }
+  try {
+    musicSource.disconnect();
+  } catch {
+    /* Already disconnected. */
+  }
+  musicSource = null;
+}
+
+function pauseMusic() {
+  if (musicSource && ctx && musicBuffer) {
+    musicOffset = (musicOffset + (ctx.currentTime - musicStartedAt)) % musicBuffer.duration;
+  }
+  stopMusicSource();
+}
+
+function startMusic() {
+  if (!unlocked || muted || document.hidden || musicSource || !musicBuffer || !ctx) return;
+  if (!musicGain) {
+    musicGain = ctx.createGain();
+    musicGain.connect(ctx.destination);
+  }
+  musicGain.gain.value = MUSIC_VOLUME;
+  musicSource = ctx.createBufferSource();
+  musicSource.buffer = musicBuffer;
+  musicSource.loop = true;
+  musicSource.connect(musicGain);
+  const offset = musicBuffer.duration ? musicOffset % musicBuffer.duration : 0;
+  musicSource.start(0, offset);
+  musicStartedAt = ctx.currentTime;
+  hideMediaChrome();
 }
 
 function syncMusic() {
-  const track = ensureMusic();
-  track.volume = MUSIC_VOLUME;
-  if (muted) {
-    track.pause();
+  hideMediaChrome();
+  if (!unlocked) return;
+  if (muted || document.hidden) {
+    pauseMusic();
+    if (musicGain) musicGain.gain.value = 0;
     return;
   }
-  const play = track.play();
-  if (play && typeof play.catch === "function") play.catch(() => {});
+  ensure();
+  loadMusic().then((buffer) => {
+    if (buffer) startMusic();
+  });
 }
 
 function ensure() {
@@ -116,9 +198,15 @@ function noise({ duration, peak = 0.18, hp = 700, lp = 4200, delay = 0 }) {
   src.stop(t + duration + 0.02);
 }
 
+document.addEventListener("visibilitychange", () => {
+  syncMusic();
+});
+
 export const sfx = {
   unlock() {
+    unlocked = true;
     ensure();
+    hideMediaChrome();
     syncMusic();
   },
   isMuted() {
@@ -145,6 +233,14 @@ export const sfx = {
     noise({ duration: 0.12, peak: 0.32, hp: 400, lp: 2800 });
     tone({ freq: 180, duration: 0.16, type: "sawtooth", peak: 0.18, slide: -90 });
     tone({ freq: 720, duration: 0.08, type: "square", peak: 0.08, delay: 0.01 });
+  },
+  dink() {
+    noise({ duration: 0.05, peak: 0.1, hp: 1200, lp: 4200 });
+    tone({ freq: 520, duration: 0.07, type: "sine", peak: 0.1, slide: -60 });
+  },
+  lob() {
+    noise({ duration: 0.08, peak: 0.14, hp: 500, lp: 2400 });
+    tone({ freq: 300, duration: 0.14, type: "triangle", peak: 0.12, slide: 180 });
   },
   bounce() {
     tone({ freq: 260, duration: 0.08, type: "sine", peak: 0.16, slide: -80 });

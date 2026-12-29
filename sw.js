@@ -1,4 +1,4 @@
-const CACHE = "pickle-court-v52";
+const CACHE = "pickle-court-v60";
 
 function basePath() {
   const path = self.location.pathname.replace(/\/sw\.js$/, "");
@@ -30,11 +30,12 @@ self.addEventListener("install", (event) => {
   const assets = [
     `${base}/`,
     `${base}/index.html`,
-    `${base}/src/styles/main.css?v=16`,
-    `${base}/src/styles/club.css?v=7`,
-    `${base}/src/main.js?v=16`,
-    `${base}/src/game.js?v=3`,
-    `${base}/src/athlete.js`,
+    `${base}/src/styles/main.css?v=20`,
+    `${base}/src/styles/club.css?v=10`,
+    `${base}/src/main.js?v=23`,
+    `${base}/src/game.js?v=9`,
+    `${base}/src/athlete.js?v=2`,
+    `${base}/src/gear.js`,
     `${base}/src/movement.js`,
     `${base}/src/crowd.js`,
     `${base}/src/trees.js`,
@@ -42,13 +43,13 @@ self.addEventListener("install", (event) => {
     `${base}/src/studio.js`,
     `${base}/src/court-env.js`,
     `${base}/src/mesh-merge.js`,
-    `${base}/src/controls.js`,
+    `${base}/src/controls.js?v=3`,
     `${base}/src/profile.js`,
     `${base}/src/netplay.js`,
     `${base}/src/matchmaking.js`,
-    `${base}/src/pwa.js`,
-    `${base}/src/audio.js?v=7`,
-    `${base}/src/touch-layout.js`,
+    `${base}/src/pwa.js?v=2`,
+    `${base}/src/audio.js?v=9`,
+    `${base}/src/touch-layout.js?v=3`,
     `${base}/src/viewport.js`,
     `${base}/vendor/three.module.js`,
     `${base}/vendor/three.core.js`,

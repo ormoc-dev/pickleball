@@ -46,8 +46,8 @@
         window.dispatchEvent(new Event("pwa-ready"));
       });
     </script>
-    <link rel="stylesheet" href="src/styles/main.css?v=16" />
-    <link rel="stylesheet" href="src/styles/club.css?v=7" />
+    <link rel="stylesheet" href="src/styles/main.css?v=20" />
+    <link rel="stylesheet" href="src/styles/club.css?v=10" />
     <script type="importmap">
       {
         "imports": {
@@ -89,7 +89,7 @@
       </button>
       <p id="status" class="status">Find a match to start</p>
       <p id="skill" class="skill">Smash ready</p>
-      <p id="hint" class="hint">WASD move · drag look · right click hit · Space jump · E smash · V view</p>
+      <p id="hint" class="hint">WASD move · drag look · right click hit · Q dink · R lob · Space jump · E smash · V view</p>
     </div>
 
     <div id="touch-controls" class="touch-controls" hidden>
@@ -98,6 +98,8 @@
       </div>
       <button id="hit-btn" class="hit-btn skill-btn" type="button">Hit</button>
       <button id="jump-btn" class="jump-btn skill-btn" type="button">Jump</button>
+      <button id="dink-btn" class="dink-btn skill-btn" type="button">Dink</button>
+      <button id="lob-btn" class="lob-btn skill-btn" type="button">Lob</button>
       <button id="smash-btn" class="smash-btn skill-btn" type="button" aria-label="Smash">
         <span class="smash-label">Smash</span>
         <span class="smash-cd" hidden>0.0</span>
@@ -195,6 +197,12 @@
         </button>
         <p class="lobby-brand wordmark">Pickle Court</p>
         <div class="lobby-top-actions">
+          <button id="shop-btn" class="shop-btn lobby-icon-btn" type="button" aria-label="Shop">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M6.2 8.2h11.6l-.8 10.2a1.8 1.8 0 0 1-1.8 1.6H8.8A1.8 1.8 0 0 1 7 18.4L6.2 8.2Z"/>
+              <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M9 8.2V7a3 3 0 0 1 6 0v1.2"/>
+            </svg>
+          </button>
           <button id="settings-btn" class="settings-btn lobby-icon-btn" type="button" aria-label="Settings">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/>
@@ -219,10 +227,6 @@
           </button>
         </div>
       </div>
-      <div id="install-hint" class="install-hint" hidden>
-        <p id="install-hint-text">Install Pickle Court for full-screen play.</p>
-        <button id="install-hint-close" class="ghost-btn" type="button">OK</button>
-      </div>
       <div class="lobby-bottom">
         <div class="lobby-mode">
           <p class="eyebrow">Singles</p>
@@ -231,8 +235,67 @@
         </div>
         <div class="play-menu">
           <p class="presence" title="Estimated active sessions, including you">Connecting…</p>
+          <div id="mode-panel" class="lobby-sheet" hidden>
+            <p class="lobby-sheet-kicker">Mode</p>
+            <p class="lobby-sheet-label">Maps</p>
+            <div class="map-picks" role="group" aria-label="Court map">
+              <button type="button" class="map-pick" data-map="park">
+                <strong>Park Court</strong>
+                <span>Outdoor park</span>
+              </button>
+              <button type="button" class="map-pick" data-map="club">
+                <strong>Club Court</strong>
+                <span>Indoor hall</span>
+              </button>
+            </div>
+            <p class="lobby-sheet-label">Play with computer</p>
+            <div class="cpu-picks">
+              <button type="button" class="cpu-level-btn" data-level="easy">Easy</button>
+              <button type="button" class="cpu-level-btn" data-level="hard">Hard</button>
+              <button type="button" class="cpu-level-btn" data-level="pro">Pro</button>
+            </div>
+          </div>
+          <div id="shop-panel" class="lobby-sheet" hidden>
+            <p class="lobby-sheet-kicker">Shop</p>
+            <p class="lobby-sheet-label">Paddle</p>
+            <div class="shop-picks" role="group" aria-label="Paddle">
+              <button type="button" class="shop-pick" data-paddle="graphite">
+                <span class="shop-paddle shop-paddle-graphite" aria-hidden="true"></span>
+                <strong>Graphite</strong>
+              </button>
+              <button type="button" class="shop-pick" data-paddle="lime">
+                <span class="shop-paddle shop-paddle-lime" aria-hidden="true"></span>
+                <strong>Lime Edge</strong>
+              </button>
+              <button type="button" class="shop-pick" data-paddle="ember">
+                <span class="shop-paddle shop-paddle-ember" aria-hidden="true"></span>
+                <strong>Ember</strong>
+              </button>
+            </div>
+            <p class="lobby-sheet-label">Ball</p>
+            <div class="shop-picks" role="group" aria-label="Ball">
+              <button type="button" class="shop-pick" data-ball="classic">
+                <span class="shop-ball shop-ball-classic" aria-hidden="true"></span>
+                <strong>Court Yellow</strong>
+              </button>
+              <button type="button" class="shop-pick" data-ball="white">
+                <span class="shop-ball shop-ball-white" aria-hidden="true"></span>
+                <strong>Match White</strong>
+              </button>
+              <button type="button" class="shop-pick" data-ball="ember">
+                <span class="shop-ball shop-ball-ember" aria-hidden="true"></span>
+                <strong>Ember Orange</strong>
+              </button>
+            </div>
+          </div>
           <div class="lobby-actions">
-            <button id="cpu-match-btn" class="cpu-match-btn" type="button">Play CPU</button>
+            <button id="mode-btn" class="mode-btn lobby-icon-btn" type="button" aria-label="Mode" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3.5" y="4.5" width="7.2" height="15" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+                <rect x="13.3" y="4.5" width="7.2" height="15" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+                <path fill="none" stroke="currentColor" stroke-width="1.6" d="M3.5 12h7.2M13.3 12h7.2"/>
+              </svg>
+            </button>
             <button id="find-match-btn" class="find-match-btn" type="button">Find match</button>
           </div>
         </div>
@@ -252,6 +315,8 @@
           <dd>Don’t hit the ball out of the air while touching the blue strip by the net or its line. You can step in to play a bounce.</dd>
           <dt>Side out</dt>
           <dd>Only the server scores. Win as receiver to take the serve. Reach 11 with a two-point lead to win.</dd>
+          <dt>Shots</dt>
+          <dd>Hit is a drive. Dink is a soft short ball into the kitchen. Lob sends a high ball deep. Smash is a fast overhead with a short cooldown.</dd>
         </dl>
         <p id="rules-controls"></p>
         <button>Got it</button>
@@ -266,6 +331,9 @@
           <nav class="settings-nav" aria-label="Settings sections">
             <button type="button" class="settings-nav-btn is-active" data-settings-tab="camera" aria-current="page">
               Camera
+            </button>
+            <button type="button" class="settings-nav-btn" data-settings-tab="graphics">
+              Graphics
             </button>
             <button type="button" class="settings-nav-btn" data-settings-tab="touch">
               Touch controls
@@ -300,6 +368,27 @@
                   <span>Far</span>
                 </span>
               </label>
+            </section>
+            <section class="settings-block" data-settings-panel="graphics" hidden>
+              <p class="settings-help">Sharpness, shadows, and how fast the court redraws. Higher quality looks clearer on phones.</p>
+              <p class="settings-label">Quality</p>
+              <div class="settings-choice" role="group" aria-label="Graphics quality">
+                <button type="button" data-graphics="low" aria-pressed="false">Low</button>
+                <button type="button" data-graphics="medium" aria-pressed="false">Medium</button>
+                <button type="button" data-graphics="high" aria-pressed="false">High</button>
+              </div>
+              <p class="settings-label">Frame rate</p>
+              <div class="settings-choice" role="group" aria-label="Frame rate">
+                <button type="button" data-frame-rate="30" aria-pressed="false">30</button>
+                <button type="button" data-frame-rate="60" aria-pressed="false">60</button>
+                <button type="button" data-frame-rate="0" aria-pressed="false">Max</button>
+              </div>
+              <div class="settings-row settings-fps">
+                <span class="settings-row-top">
+                  <span>Current FPS</span>
+                  <span id="graphics-fps">—</span>
+                </span>
+              </div>
             </section>
             <section class="settings-block" data-settings-panel="touch" hidden>
               <p class="settings-help">Size, opacity, and placement of the on-screen buttons.</p>
@@ -341,25 +430,15 @@
       <p class="rotate-hint-copy">Turn your phone sideways to hold the court.</p>
     </div>
 
-    <div id="cpu-overlay" class="overlay" hidden>
-      <div class="panel cpu-panel">
-        <p class="eyebrow">Singles / CPU</p>
-        <h1>Choose a rival</h1>
-        <div class="cpu-levels">
-          <button id="cpu-easy-btn" class="cpu-level-btn" type="button" data-level="easy">
-            <strong>Easy</strong>
-            <span>Slower pace, more time to return</span>
-          </button>
-          <button id="cpu-hard-btn" class="cpu-level-btn" type="button" data-level="hard">
-            <strong>Hard</strong>
-            <span>Faster CPU, sharper shots</span>
-          </button>
-          <button id="cpu-pro-btn" class="cpu-level-btn" type="button" data-level="pro">
-            <strong>Professional</strong>
-            <span>Quick reactions and pressure</span>
-          </button>
+    <div id="install-alert" class="overlay install-alert" hidden>
+      <div class="panel install-panel">
+        <p class="eyebrow">Install</p>
+        <h1>Pickle Court</h1>
+        <p class="lede" id="install-hint-text">Install Pickle Court for full-screen play on this device.</p>
+        <div class="panel-actions">
+          <button id="install-later-btn" class="ghost-btn" type="button">Not now</button>
+          <button id="install-confirm-btn" type="button">Install</button>
         </div>
-        <button id="cpu-cancel-btn" class="ghost-btn" type="button">Cancel</button>
       </div>
     </div>
 
@@ -390,6 +469,6 @@
       </div>
     </div>
 
-    <script type="module" src="src/main.js?v=16"></script>
+    <script type="module" src="src/main.js?v=23"></script>
   </body>
 </html>

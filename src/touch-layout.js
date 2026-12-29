@@ -7,6 +7,8 @@ const CONTROLS = [
   { id: "hit-btn", size: 88 },
   { id: "jump-btn", size: 72 },
   { id: "smash-btn", size: 72 },
+  { id: "dink-btn", size: 64 },
+  { id: "lob-btn", size: 64 },
 ];
 
 function clamp(value, min, max) {
@@ -42,11 +44,14 @@ function defaultPixels(sizeScale = 1) {
   const joy = Math.round(controlBase("joystick") * sizeScale);
   const hit = Math.round(controlBase("hit-btn") * sizeScale);
   const skill = Math.round(controlBase("jump-btn") * sizeScale);
+  const extra = Math.round(controlBase("dink-btn") * sizeScale);
   return {
     joystick: { left: padX, top: height - padY - joy },
     "hit-btn": { left: width - padX - hit, top: height - padY - hit },
     "jump-btn": { left: width - padX - hit - 14 - skill, top: height - padY - skill },
     "smash-btn": { left: width - padX - skill, top: height - padY - hit - 14 - skill },
+    "dink-btn": { left: width - padX - hit - 14 - skill - 14 - extra, top: height - padY - extra },
+    "lob-btn": { left: width - padX - skill - 14 - extra, top: height - padY - hit - 14 - extra },
   };
 }
 
@@ -157,6 +162,8 @@ export function createTouchLayout({
   hitBtn,
   jumpBtn,
   smashBtn,
+  dinkBtn,
+  lobBtn,
   sizeInput,
   opacityInput,
   onEditChange,
@@ -166,6 +173,8 @@ export function createTouchLayout({
     "hit-btn": hitBtn,
     "jump-btn": jumpBtn,
     "smash-btn": smashBtn,
+    "dink-btn": dinkBtn,
+    "lob-btn": lobBtn,
   };
   let store = readStore();
   let editing = false;

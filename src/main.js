@@ -1,10 +1,18 @@
-import { createControls } from "./controls.js";
-import { createGame } from "./game.js?v=3";
+import { createControls } from "./controls.js?v=3";
+import { createGame } from "./game.js?v=9";
+import {
+  loadBall,
+  loadMap,
+  loadPaddle,
+  saveBall,
+  saveMap,
+  savePaddle,
+} from "./gear.js";
 import { cancelFindMatch, findMatch, watchOnlineCount } from "./matchmaking.js";
 import { createStudio } from "./studio.js";
-import { setupPwaInstall } from "./pwa.js";
-import { sfx } from "./audio.js?v=7";
-import { createTouchLayout } from "./touch-layout.js";
+import { setupPwaInstall } from "./pwa.js?v=2";
+import { sfx } from "./audio.js?v=9";
+import { createTouchLayout } from "./touch-layout.js?v=3";
 import { physicalSize } from "./viewport.js";
 import {
   loadCharacterName,
@@ -24,9 +32,10 @@ const profileChip = document.getElementById("profile-chip");
 const profileAvatar = document.getElementById("profile-avatar");
 const profileName = document.getElementById("profile-name");
 const findMatchBtn = document.getElementById("find-match-btn");
-const cpuMatchBtn = document.getElementById("cpu-match-btn");
-const cpuOverlay = document.getElementById("cpu-overlay");
-const cpuCancelBtn = document.getElementById("cpu-cancel-btn");
+const modeBtn = document.getElementById("mode-btn");
+const shopBtn = document.getElementById("shop-btn");
+const modePanel = document.getElementById("mode-panel");
+const shopPanel = document.getElementById("shop-panel");
 const searchCancelBtn = document.getElementById("search-cancel-btn");
 const searchRetryBtn = document.getElementById("search-retry-btn");
 const searchHomeBtn = document.getElementById("search-home-btn");
@@ -79,6 +88,8 @@ const controls = createControls({
   hitBtn: document.getElementById("hit-btn"),
   jumpBtn: document.getElementById("jump-btn"),
   smashBtn: document.getElementById("smash-btn"),
+  dinkBtn: document.getElementById("dink-btn"),
+  lobBtn: document.getElementById("lob-btn"),
 });
 
 const touchLayout = createTouchLayout({
@@ -86,6 +97,8 @@ const touchLayout = createTouchLayout({
   hitBtn: document.getElementById("hit-btn"),
   jumpBtn: document.getElementById("jump-btn"),
   smashBtn: document.getElementById("smash-btn"),
+  dinkBtn: document.getElementById("dink-btn"),
+  lobBtn: document.getElementById("lob-btn"),
   sizeInput: document.getElementById("button-size"),
   opacityInput: document.getElementById("button-opacity"),
 });
@@ -93,14 +106,14 @@ const touchLayout = createTouchLayout({
 function enableTouchControls() {
   document.body.classList.add("is-touch");
   if (document.body.classList.contains("is-playing")) touchControls.hidden = false;
-  hintEl.textContent = "Stick move · Hit · Jump · Smash · drag to look";
+  hintEl.textContent = "Stick move · Hit · Dink · Lob · Jump · Smash · drag to look";
 }
 
 if (controls.isTouch) {
   enableTouchControls();
 } else {
   touchControls.hidden = true;
-  hintEl.textContent = "WASD move · drag look · right click hit · Space jump · E smash · V view";
+  hintEl.textContent = "WASD move · drag look · right click hit · Q dink · R lob · Space jump · E smash · V view";
   window.addEventListener(
     "touchstart",
     () => {
@@ -171,7 +184,6 @@ function overlayOpen() {
   return (
     !settingsOverlay.hidden ||
     !searchOverlay.hidden ||
-    !cpuOverlay.hidden ||
     !winOverlay.hidden ||
     rules.open ||
     !editBar.hidden
@@ -469,9 +481,9 @@ function showLobby() {
     watchOnlineCount(showOnline);
   }
   searchOverlay.hidden = true;
-  cpuOverlay.hidden = true;
   winOverlay.hidden = true;
   settingsOverlay.hidden = true;
+  closeLobbySheets();
   editBar.hidden = true;
   hud.hidden = true;
   touchControls.hidden = true;
@@ -490,8 +502,8 @@ function showMatchHud() {
   document.body.classList.add("is-playing");
   lobby.hidden = true;
   searchOverlay.hidden = true;
-  cpuOverlay.hidden = true;
   winOverlay.hidden = true;
+  closeLobbySheets();
   settingsOverlay.hidden = true;
   editBar.hidden = true;
   hud.hidden = false;
@@ -519,12 +531,59 @@ function beginCpuMatch(difficulty = "hard") {
     difficulty: level,
     playerName: characterName,
     opponentName,
+    map: loadMap(),
+    paddle: loadPaddle(),
+    ball: loadBall(),
   });
 }
 
-function showCpuPicker() {
-  cpuOverlay.hidden = false;
-  syncRotateHint();
+function closeLobbySheets() {
+  if (modePanel) modePanel.hidden = true;
+  if (shopPanel) shopPanel.hidden = true;
+  modeBtn?.setAttribute("aria-expanded", "false");
+  shopBtn?.setAttribute("aria-expanded", "false");
+}
+
+function renderModePanel() {
+  const map = typeof game.getMap === "function" ? game.getMap() : loadMap();
+  for (const button of document.querySelectorAll("[data-map]")) {
+    const on = button.dataset.map === map;
+    button.classList.toggle("is-active", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+}
+
+function renderShopPanel() {
+  const paddle = typeof game.getPaddle === "function" ? game.getPaddle() : loadPaddle();
+  const ball = typeof game.getBall === "function" ? game.getBall() : loadBall();
+  for (const button of document.querySelectorAll("[data-paddle]")) {
+    const on = button.dataset.paddle === paddle;
+    button.classList.toggle("is-active", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  for (const button of document.querySelectorAll("[data-ball]")) {
+    const on = button.dataset.ball === ball;
+    button.classList.toggle("is-active", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+}
+
+function toggleModePanel() {
+  const open = modePanel.hidden;
+  closeLobbySheets();
+  if (!open) return;
+  renderModePanel();
+  modePanel.hidden = false;
+  modeBtn.setAttribute("aria-expanded", "true");
+}
+
+function toggleShopPanel() {
+  const open = shopPanel.hidden;
+  closeLobbySheets();
+  if (!open) return;
+  renderShopPanel();
+  shopPanel.hidden = false;
+  shopBtn.setAttribute("aria-expanded", "true");
 }
 
 function setSearchIdle() {
@@ -560,6 +619,9 @@ function beginOnlineMatch(result) {
     net: result.net,
     playerName: characterName,
     opponentName,
+    map: loadMap(),
+    paddle: loadPaddle(),
+    ball: loadBall(),
   });
 }
 
@@ -568,7 +630,7 @@ async function startFindMatch() {
   searching = true;
   lobby.hidden = true;
   winOverlay.hidden = true;
-  cpuOverlay.hidden = true;
+  closeLobbySheets();
   searchOverlay.hidden = false;
   setSearchIdle();
   const result = await findMatch({
@@ -604,22 +666,51 @@ findMatchBtn.addEventListener("click", () => {
   startFindMatch();
 });
 
-cpuMatchBtn.addEventListener("click", () => {
+modeBtn.addEventListener("click", () => {
   sfx.unlock();
   sfx.ui();
-  showCpuPicker();
+  toggleModePanel();
 });
 
-cpuCancelBtn.addEventListener("click", () => {
-  cpuOverlay.hidden = true;
+shopBtn.addEventListener("click", () => {
+  sfx.unlock();
+  sfx.ui();
+  toggleShopPanel();
 });
+
+for (const button of document.querySelectorAll("[data-map]")) {
+  button.addEventListener("click", () => {
+    const map = saveMap(button.dataset.map);
+    if (typeof game.setMap === "function") game.setMap(map);
+    renderModePanel();
+    sfx.ui();
+  });
+}
+
+for (const button of document.querySelectorAll("[data-paddle]")) {
+  button.addEventListener("click", () => {
+    const paddle = savePaddle(button.dataset.paddle);
+    if (typeof game.setPaddle === "function") game.setPaddle(paddle);
+    renderShopPanel();
+    sfx.ui();
+  });
+}
+
+for (const button of document.querySelectorAll("[data-ball]")) {
+  button.addEventListener("click", () => {
+    const ball = saveBall(button.dataset.ball);
+    if (typeof game.setBall === "function") game.setBall(ball);
+    renderShopPanel();
+    sfx.ui();
+  });
+}
 
 for (const button of document.querySelectorAll(".cpu-level-btn")) {
   button.addEventListener("click", () => {
     enterMatchScreen();
     sfx.unlock();
     sfx.ui();
-    cpuOverlay.hidden = true;
+    closeLobbySheets();
     beginCpuMatch(button.dataset.level);
   });
 }
@@ -732,6 +823,45 @@ for (const button of document.querySelectorAll("#view-switch [data-view]")) {
   });
 }
 
+const graphicsButtons = [...document.querySelectorAll("[data-graphics]")];
+const frameRateButtons = [...document.querySelectorAll("[data-frame-rate]")];
+const fpsReadout = document.getElementById("graphics-fps");
+let fpsTimer = 0;
+
+function renderFps() {
+  if (!fpsReadout || typeof game.getFps !== "function") return;
+  const fps = Math.round(game.getFps());
+  fpsReadout.textContent = fps > 0 ? String(fps) : "—";
+}
+
+function renderGraphicsSettings() {
+  const level = typeof game.getGraphics === "function" ? game.getGraphics() : "high";
+  const rate = typeof game.getFrameRate === "function" ? game.getFrameRate() : 60;
+  for (const button of graphicsButtons) {
+    const on = button.dataset.graphics === level;
+    button.classList.toggle("is-active", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  for (const button of frameRateButtons) {
+    const on = Number(button.dataset.frameRate) === rate;
+    button.classList.toggle("is-active", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  renderFps();
+}
+
+function startFpsMeter() {
+  stopFpsMeter();
+  renderFps();
+  fpsTimer = window.setInterval(renderFps, 250);
+}
+
+function stopFpsMeter() {
+  if (!fpsTimer) return;
+  window.clearInterval(fpsTimer);
+  fpsTimer = 0;
+}
+
 function setSettingsTab(tab) {
   const playing = document.body.classList.contains("is-playing");
   const next = tab === "match" && !playing ? "camera" : tab;
@@ -747,7 +877,13 @@ function setSettingsTab(tab) {
   const title = document.getElementById("settings-section-title");
   if (title) {
     title.textContent =
-      next === "touch" ? "Touch controls" : next === "match" ? "Match" : "Camera";
+      next === "touch"
+        ? "Touch controls"
+        : next === "match"
+          ? "Match"
+          : next === "graphics"
+            ? "Graphics"
+            : "Camera";
   }
 }
 
@@ -759,9 +895,11 @@ function openSettings() {
   if (matchTab) matchTab.hidden = !playing;
   setSettingsTab("camera");
   renderCameraDistance();
+  renderGraphicsSettings();
   paintSettingsRanges();
   settingsOverlay.hidden = false;
   document.body.classList.add("is-settings");
+  startFpsMeter();
   syncRotateHint();
 }
 
@@ -769,6 +907,7 @@ function closeSettings() {
   settingsOverlay.hidden = true;
   document.body.classList.remove("is-settings");
   document.body.classList.remove("is-camera-preview");
+  stopFpsMeter();
   syncRotateHint();
 }
 
@@ -809,6 +948,20 @@ for (const button of document.querySelectorAll("[data-settings-tab]")) {
     setSettingsTab(button.dataset.settingsTab);
   });
 }
+for (const button of graphicsButtons) {
+  button.addEventListener("click", () => {
+    if (typeof game.setGraphics === "function") game.setGraphics(button.dataset.graphics);
+    renderGraphicsSettings();
+    sfx.ui();
+  });
+}
+for (const button of frameRateButtons) {
+  button.addEventListener("click", () => {
+    if (typeof game.setFrameRate === "function") game.setFrameRate(button.dataset.frameRate);
+    renderGraphicsSettings();
+    sfx.ui();
+  });
+}
 document.getElementById("customize-btn").addEventListener("click", startCustomize);
 document.getElementById("reset-layout-btn").addEventListener("click", () => {
   touchLayout.reset();
@@ -826,7 +979,8 @@ refreshViewport();
 
 setupPwaInstall({
   installBtn: document.getElementById("install-btn"),
-  hintEl: document.getElementById("install-hint"),
+  alertEl: document.getElementById("install-alert"),
   hintTextEl: document.getElementById("install-hint-text"),
-  hintCloseBtn: document.getElementById("install-hint-close"),
+  installConfirmBtn: document.getElementById("install-confirm-btn"),
+  installLaterBtn: document.getElementById("install-later-btn"),
 });

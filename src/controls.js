@@ -12,7 +12,7 @@ function isPhoneLike() {
   return (coarse && !hover) || (coarse && !fine) || narrowTouch || (narrow && coarse);
 }
 
-export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBtn, smashBtn }) {
+export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBtn, smashBtn, dinkBtn, lobBtn }) {
   const keys = new Set();
   const move = { x: 0, z: 0 };
   let lookYaw = 0;
@@ -22,6 +22,8 @@ export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBt
   let swingQueued = false;
   let jumpQueued = false;
   let smashQueued = false;
+  let dinkQueued = false;
+  let lobQueued = false;
   let viewCycleQueued = false;
   let joystickPointer = null;
   let lookPointer = null;
@@ -46,6 +48,14 @@ export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBt
     if (event.code === "KeyE") {
       event.preventDefault();
       if (!event.repeat) smashQueued = true;
+    }
+    if (event.code === "KeyQ") {
+      event.preventDefault();
+      if (!event.repeat) dinkQueued = true;
+    }
+    if (event.code === "KeyR") {
+      event.preventDefault();
+      if (!event.repeat) lobQueued = true;
     }
     if (event.code === "KeyV") {
       event.preventDefault();
@@ -220,6 +230,18 @@ export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBt
     smashQueued = true;
   }
 
+  function onDink(event) {
+    event.preventDefault();
+    if (isEditingControls()) return;
+    dinkQueued = true;
+  }
+
+  function onLob(event) {
+    event.preventDefault();
+    if (isEditingControls()) return;
+    lobQueued = true;
+  }
+
   function requestLook() {
     if (isTouch || !canvas.requestPointerLock) return;
     const result = canvas.requestPointerLock();
@@ -256,6 +278,8 @@ export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBt
   hitBtn.addEventListener("pointerdown", onHit);
   jumpBtn.addEventListener("pointerdown", onJump);
   smashBtn.addEventListener("pointerdown", onSmash);
+  if (dinkBtn) dinkBtn.addEventListener("pointerdown", onDink);
+  if (lobBtn) lobBtn.addEventListener("pointerdown", onLob);
 
   return {
     isTouch,
@@ -299,6 +323,16 @@ export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBt
       smashQueued = false;
       return smashed;
     },
+    consumeDink() {
+      const dinked = dinkQueued;
+      dinkQueued = false;
+      return dinked;
+    },
+    consumeLob() {
+      const lobbed = lobQueued;
+      lobQueued = false;
+      return lobbed;
+    },
     consumeViewCycle() {
       const cycle = viewCycleQueued;
       viewCycleQueued = false;
@@ -312,6 +346,12 @@ export function createControls({ canvas, joystick, knob, lookPad, hitBtn, jumpBt
     },
     queueSmash() {
       smashQueued = true;
+    },
+    queueDink() {
+      dinkQueued = true;
+    },
+    queueLob() {
+      lobQueued = true;
     },
     dispose() {
       window.removeEventListener("keydown", onKeyDown);
