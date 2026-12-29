@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { createAthlete } from "./athlete.js?v=2";
 import { athleteOutfit, normalizeLook } from "./profile.js";
-import { ballLook, loadBall, loadMap, loadPaddle, paddleLook } from "./gear.js";
+import { ballLook, loadBall, loadMap, loadPaddle, paddleLook } from "./gear.js?v=2";
 import { addGrassTufts, addParkGround, createGrassTexture } from "./court-env.js";
 import { createCrowd } from "./crowd.js";
 import { createTrees } from "./trees.js";
@@ -10,7 +10,7 @@ import { mergeSimple } from "./mesh-merge.js";
 import {
   PLAYER_SPEED, SWING_TIME, SMASH_TIME, moveAthlete, poseAthlete, resetMovement, trackPlay,
 } from "./movement.js";
-import { sfx } from "./audio.js?v=9";
+import { sfx } from "./audio.js?v=10";
 
 const COURT_W = 6.1;
 const COURT_L = 13.41;
@@ -153,7 +153,7 @@ function shadowSizeFor(level) {
   return 512;
 }
 
-export function createGame({ canvas, controls, appearance, onRoles, onScore, onStatus, onSkill, onView, onWin, onOpponent }) {
+export function createGame({ canvas, controls, appearance, onRoles, onScore, onStatus, onSkill, onView, onWin, onOpponent, onCount }) {
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let graphicsLevel = loadGraphics();
   let frameRateCap = loadFrameRate();
@@ -382,6 +382,8 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
   let cpuScore = 0;
   let serving = "you";
   let phase = "serve";
+  let countdown = 0;
+  let countdownShown = 0;
   let lastHitter = null;
   let shotCount = 0;
   let bounceCount = 0;
@@ -488,6 +490,39 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
   function setStatus(text) {
     statusText = text;
     onStatus(text);
+  }
+
+  function setCountdown(value) {
+    if (onCount) onCount(value);
+  }
+
+  function beginCountdown() {
+    phase = "count";
+    rallyLive = false;
+    countdown = 3;
+    countdownShown = 1;
+    setCountdown(1);
+    setStatus("Get ready");
+    sfx.count(1);
+  }
+
+  function updateCountdown(dt) {
+    if (phase !== "count") return;
+    countdown = Math.max(0, countdown - dt);
+    const next = countdown > 2 ? 1 : countdown > 1 ? 2 : countdown > 0 ? 3 : 0;
+    if (next && next !== countdownShown) {
+      countdownShown = next;
+      setCountdown(next);
+      sfx.count(next);
+    }
+    if (countdown <= 0) {
+      countdown = 0;
+      countdownShown = 0;
+      setCountdown(null);
+      remoteInput.swing = remoteInput.smash = remoteInput.dink = remoteInput.lob = remoteInput.jump = false;
+      resetBallForServe();
+      if (netRole === "host") sendSnapshot();
+    }
   }
 
   function otherSide(who) {
@@ -1324,6 +1359,8 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
       pointScored,
       pointTimer,
       matchOver,
+      count: countdownShown,
+      countdown,
       status: statusText,
       ball: { ...ball },
       shotKind: lastShotKind,
@@ -1390,9 +1427,21 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     lastGuestPhase = phase;
     onScore(youScore, cpuScore);
     // Host prompts and names are from the opposite perspective.
-    if (phase === "serve") setStatus(serveStatus());
-    else if (phase === "point") setStatus(pointStatus());
-    else setStatus(lastHitter ? rallyStatus() : "Rally");
+    if (phase === "count") {
+      const next = data.count || 1;
+      if (next !== countdownShown) sfx.count(next);
+      countdownShown = next;
+      countdown = data.countdown ?? countdown;
+      setCountdown(next);
+      setStatus(data.status || "Get ready");
+    } else {
+      countdown = 0;
+      countdownShown = 0;
+      setCountdown(null);
+      if (phase === "serve") setStatus(serveStatus());
+      else if (phase === "point") setStatus(pointStatus());
+      else setStatus(lastHitter ? rallyStatus() : "Rally");
+    }
     if (matchOver && running) {
       running = false;
       controls.releaseLook();
@@ -1521,6 +1570,9 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     netRole = null;
     running = false;
     matchOver = false;
+    countdown = 0;
+    countdownShown = 0;
+    setCountdown(null);
     disconnectHandled = false;
     snapshot = null;
     if (net) {
@@ -1581,14 +1633,35 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
       if (sceneMode === "lobby") {
         player.facing = preview?.angle ?? 0.35;
       } else if (running && !matchOver) {
-        if (netRole === "guest") {
+        if (phase === "count" && netRole !== "guest") {
+          const actions = captureLocalActions();
+          applyYouControl({
+            ...actions,
+            move: { x: 0, z: 0 },
+            swing: false,
+            jump: false,
+            smash: false,
+            dink: false,
+            lob: false,
+          }, dt);
+          updateCountdown(dt);
+          if (matchKind === "online" && netRole === "host") {
+            snapSendTimer -= dt;
+            if (snapSendTimer <= 0) {
+              snapSendTimer = 1 / 24;
+              sendSnapshot();
+            }
+          }
+        } else if (netRole === "guest") {
           const actions = captureLocalActions();
           if (actions.view) cycleView();
-          if (actions.swing) pendingGuestSwing = true;
-          if (actions.jump) pendingGuestJump = true;
-          if (actions.smash) pendingGuestSmash = true;
-          if (actions.dink) pendingGuestDink = true;
-          if (actions.lob) pendingGuestLob = true;
+          if (phase !== "count") {
+            if (actions.swing) pendingGuestSwing = true;
+            if (actions.jump) pendingGuestJump = true;
+            if (actions.smash) pendingGuestSmash = true;
+            if (actions.dink) pendingGuestDink = true;
+            if (actions.lob) pendingGuestLob = true;
+          }
           pendingGuestYaw += actions.look.yaw;
           pendingGuestPitch += actions.look.pitch;
           inputSendTimer -= dt;
@@ -1704,6 +1777,7 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
     pendingGuestPitch = 0;
     onScore(0, 0);
     resetBallForServe();
+    beginCountdown();
     syncCamera();
   }
 
@@ -1813,6 +1887,7 @@ export function createGame({ canvas, controls, appearance, onRoles, onScore, onS
         youScore,
         cpuScore,
         phase,
+        count: countdownShown,
         serving,
         lastHitter,
         lastShotKind,

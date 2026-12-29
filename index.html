@@ -46,8 +46,8 @@
         window.dispatchEvent(new Event("pwa-ready"));
       });
     </script>
-    <link rel="stylesheet" href="src/styles/main.css?v=20" />
-    <link rel="stylesheet" href="src/styles/club.css?v=10" />
+    <link rel="stylesheet" href="src/styles/main.css?v=23" />
+    <link rel="stylesheet" href="src/styles/club.css?v=14" />
     <script type="importmap">
       {
         "imports": {
@@ -87,6 +87,7 @@
           <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>
         </svg>
       </button>
+      <p id="match-count" class="match-count" hidden>1</p>
       <p id="status" class="status">Find a match to start</p>
       <p id="skill" class="skill">Smash ready</p>
       <p id="hint" class="hint">WASD move · drag look · right click hit · Q dink · R lob · Space jump · E smash · V view</p>
@@ -182,27 +183,30 @@
 
     <div id="lobby" class="lobby" hidden>
       <div class="lobby-top">
-        <button id="profile-chip" class="profile-chip" type="button">
-          <span id="profile-avatar" class="profile-avatar">PC</span>
-          <span class="profile-meta">
-            <span class="profile-kicker">Edit player</span>
-            <span id="profile-name" class="profile-name">Player</span>
-          </span>
-          <span class="profile-edit" aria-hidden="true">
-            <svg viewBox="0 0 24 24">
-              <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 20h4.2L19.4 8.8a1.8 1.8 0 0 0 0-2.5l-1.7-1.7a1.8 1.8 0 0 0-2.5 0L4 15.8V20Z"/>
-              <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="m13.6 6.2 4.2 4.2"/>
-            </svg>
-          </span>
-        </button>
-        <p class="lobby-brand wordmark">Pickle Court</p>
-        <div class="lobby-top-actions">
+        <div class="lobby-top-left">
+          <button id="profile-chip" class="profile-chip" type="button">
+            <span id="profile-avatar" class="profile-avatar">PC</span>
+            <span class="profile-meta">
+              <span class="profile-kicker">Edit player</span>
+              <span id="profile-name" class="profile-name">Player</span>
+            </span>
+            <span class="profile-edit" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 20h4.2L19.4 8.8a1.8 1.8 0 0 0 0-2.5l-1.7-1.7a1.8 1.8 0 0 0-2.5 0L4 15.8V20Z"/>
+                <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="m13.6 6.2 4.2 4.2"/>
+              </svg>
+            </span>
+          </button>
           <button id="shop-btn" class="shop-btn lobby-icon-btn" type="button" aria-label="Shop">
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M6.2 8.2h11.6l-.8 10.2a1.8 1.8 0 0 1-1.8 1.6H8.8A1.8 1.8 0 0 1 7 18.4L6.2 8.2Z"/>
-              <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M9 8.2V7a3 3 0 0 1 6 0v1.2"/>
+              <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3.6 5h2.1l1.2 2.3h13.3l-1.7 8.1H8.1L5.8 7.3"/>
+              <circle cx="9.2" cy="19.2" r="1.35" fill="none" stroke="currentColor" stroke-width="1.8"/>
+              <circle cx="17.4" cy="19.2" r="1.35" fill="none" stroke="currentColor" stroke-width="1.8"/>
             </svg>
           </button>
+        </div>
+        <p class="lobby-brand wordmark">Pickle Court</p>
+        <div class="lobby-top-actions">
           <button id="settings-btn" class="settings-btn lobby-icon-btn" type="button" aria-label="Settings">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/>
@@ -215,23 +219,15 @@
               <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M5 16.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1.5"/>
             </svg>
           </button>
-          <button id="sound-btn" class="sound-btn lobby-icon-btn" type="button" data-icon="sound" aria-label="Sound on" aria-pressed="false">
-            <svg class="sound-on" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4.5 9.5h3.2L12 6.2v11.6L7.7 14.5H4.5V9.5Z"/>
-              <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M15.2 9.2a3.6 3.6 0 0 1 0 5.6M17.6 7a6.4 6.4 0 0 1 0 10"/>
-            </svg>
-            <svg class="sound-off" viewBox="0 0 24 24" aria-hidden="true" hidden>
-              <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4.5 9.5h3.2L12 6.2v11.6L7.7 14.5H4.5V9.5Z"/>
-              <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="m15.2 9.4 5 5.2m0-5.2-5 5.2"/>
-            </svg>
-          </button>
         </div>
       </div>
       <div class="lobby-bottom">
-        <div class="lobby-mode">
-          <p class="eyebrow">Singles</p>
-          <p class="lobby-mode-copy">First to 11 · win by 2</p>
-          <button type="button" id="rules-btn">How to play</button>
+        <div class="lobby-left">
+          <div class="lobby-mode">
+            <p class="eyebrow">Singles</p>
+            <p class="lobby-mode-copy">First to 11 · win by 2</p>
+            <button type="button" id="rules-btn">How to play</button>
+          </div>
         </div>
         <div class="play-menu">
           <p class="presence" title="Estimated active sessions, including you">Connecting…</p>
@@ -253,39 +249,6 @@
               <button type="button" class="cpu-level-btn" data-level="easy">Easy</button>
               <button type="button" class="cpu-level-btn" data-level="hard">Hard</button>
               <button type="button" class="cpu-level-btn" data-level="pro">Pro</button>
-            </div>
-          </div>
-          <div id="shop-panel" class="lobby-sheet" hidden>
-            <p class="lobby-sheet-kicker">Shop</p>
-            <p class="lobby-sheet-label">Paddle</p>
-            <div class="shop-picks" role="group" aria-label="Paddle">
-              <button type="button" class="shop-pick" data-paddle="graphite">
-                <span class="shop-paddle shop-paddle-graphite" aria-hidden="true"></span>
-                <strong>Graphite</strong>
-              </button>
-              <button type="button" class="shop-pick" data-paddle="lime">
-                <span class="shop-paddle shop-paddle-lime" aria-hidden="true"></span>
-                <strong>Lime Edge</strong>
-              </button>
-              <button type="button" class="shop-pick" data-paddle="ember">
-                <span class="shop-paddle shop-paddle-ember" aria-hidden="true"></span>
-                <strong>Ember</strong>
-              </button>
-            </div>
-            <p class="lobby-sheet-label">Ball</p>
-            <div class="shop-picks" role="group" aria-label="Ball">
-              <button type="button" class="shop-pick" data-ball="classic">
-                <span class="shop-ball shop-ball-classic" aria-hidden="true"></span>
-                <strong>Court Yellow</strong>
-              </button>
-              <button type="button" class="shop-pick" data-ball="white">
-                <span class="shop-ball shop-ball-white" aria-hidden="true"></span>
-                <strong>Match White</strong>
-              </button>
-              <button type="button" class="shop-pick" data-ball="ember">
-                <span class="shop-ball shop-ball-ember" aria-hidden="true"></span>
-                <strong>Ember Orange</strong>
-              </button>
             </div>
           </div>
           <div class="lobby-actions">
@@ -323,6 +286,45 @@
       </form>
     </dialog>
 
+    <div id="shop-overlay" class="settings-overlay shop-overlay" hidden>
+      <div class="settings-screen">
+        <aside class="settings-side">
+          <p class="settings-kicker">Pickle Court</p>
+          <h1 class="settings-title">Shop</h1>
+          <nav class="settings-nav" aria-label="Shop sections">
+            <button type="button" class="settings-nav-btn is-active" data-shop-tab="paddles" aria-current="page">
+              Paddles
+            </button>
+            <button type="button" class="settings-nav-btn" data-shop-tab="balls">
+              Balls
+            </button>
+          </nav>
+        </aside>
+        <div class="settings-main">
+          <header class="settings-head">
+            <h2 id="shop-section-title">Paddles</h2>
+            <button id="shop-close-btn" class="settings-back" type="button">Back</button>
+          </header>
+          <div class="settings-body">
+            <section class="settings-block shop-block" data-shop-panel="paddles">
+              <p class="settings-help">Pick a free paddle. Special paddles stay locked for now.</p>
+              <p class="settings-label">Free paddles</p>
+              <div id="shop-free-paddles" class="shop-grid" role="group" aria-label="Free paddles"></div>
+              <p class="settings-label">Special paddles</p>
+              <div id="shop-special-paddles" class="shop-grid" role="group" aria-label="Special paddles"></div>
+            </section>
+            <section class="settings-block shop-block" data-shop-panel="balls" hidden>
+              <p class="settings-help">Pick a free ball. Special balls stay locked for now.</p>
+              <p class="settings-label">Free balls</p>
+              <div id="shop-free-balls" class="shop-grid" role="group" aria-label="Free balls"></div>
+              <p class="settings-label">Special balls</p>
+              <div id="shop-special-balls" class="shop-grid" role="group" aria-label="Special balls"></div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div id="settings-overlay" class="settings-overlay" hidden>
       <div class="settings-screen">
         <aside class="settings-side">
@@ -337,6 +339,9 @@
             </button>
             <button type="button" class="settings-nav-btn" data-settings-tab="touch">
               Touch controls
+            </button>
+            <button type="button" class="settings-nav-btn" data-settings-tab="sound">
+              Sound
             </button>
             <button
               type="button"
@@ -405,6 +410,10 @@
                 <button id="reset-layout-btn" class="ghost-btn" type="button">Reset</button>
               </div>
             </section>
+            <section class="settings-block settings-sound" data-settings-panel="sound" hidden>
+              <p class="settings-help">Turn game sound on or off.</p>
+              <button id="sound-btn" class="sound-btn" type="button">Sound on</button>
+            </section>
             <section id="settings-match" class="settings-block settings-match" data-settings-panel="match" hidden>
               <p class="settings-help">Camera angle and sound while you play.</p>
               <p class="settings-label">View</p>
@@ -469,6 +478,6 @@
       </div>
     </div>
 
-    <script type="module" src="src/main.js?v=23"></script>
+    <script type="module" src="src/main.js?v=26"></script>
   </body>
 </html>

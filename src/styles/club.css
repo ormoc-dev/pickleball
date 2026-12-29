@@ -10,7 +10,8 @@
 [hidden] { display: none !important; }
 body:has(.overlay:not([hidden])) { touch-action: auto; }
 body.is-lobby,
-body.is-settings { touch-action: auto; }
+body.is-settings,
+body.is-shop { touch-action: auto; }
 button:focus-visible { outline: 3px solid #008b7e; outline-offset: 2px; }
 .lobby button:focus-visible, .turn-controls button:focus-visible { outline-color: var(--grass); }
 button:not(:disabled):active { translate: 0 1px; }
@@ -222,7 +223,7 @@ button:not(:disabled):active { translate: 0 1px; }
 .lobby-top {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
+  align-items: start;
   gap: 12px;
 }
 .lobby-brand {
@@ -232,6 +233,14 @@ button:not(:disabled):active { translate: 0 1px; }
   width: auto;
   justify-self: center;
 }
+.lobby-top-left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  justify-self: start;
+}
 .lobby-top-actions {
   display: flex;
   flex-flow: row nowrap;
@@ -239,6 +248,13 @@ button:not(:disabled):active { translate: 0 1px; }
   justify-content: end;
   gap: 8px;
   justify-self: end;
+}
+.lobby-left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
 }
 .profile-chip, .turn-controls button {
   background: #092c26ee;
@@ -420,32 +436,75 @@ button:not(:disabled):active { translate: 0 1px; }
   display: block;
 }
 .shop-paddle {
-  width: 22px;
-  height: 30px;
-  border-radius: 8px 8px 6px 6px;
-  border: 2px solid #182334;
-  background: #182334;
+  width: 28px;
+  height: 38px;
+  border-radius: 10px 10px 7px 7px;
+  border: 2px solid var(--paddle-accent, #182334);
+  background: var(--paddle-face, #182334);
   position: relative;
 }
 .shop-paddle::after {
   content: "";
   position: absolute;
-  left: 7px;
-  right: 7px;
-  bottom: -8px;
-  height: 10px;
+  left: 9px;
+  right: 9px;
+  bottom: -10px;
+  height: 12px;
   border-radius: 2px;
-  background: #182334;
+  background: var(--paddle-accent, #182334);
 }
-.shop-paddle-lime { background: #2f5a16; border-color: #d5f552; }
-.shop-paddle-ember { background: #6b2418; border-color: #ff8a3a; }
 .shop-ball {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  background: #eaff38;
+  background: var(--ball-color, #eaff38);
   box-shadow: inset -3px -3px 0 #0002;
 }
+.shop-block {
+  width: min(980px, 100%);
+}
+.shop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 10px;
+}
+.shop-card {
+  margin: 0;
+  min-height: 108px;
+  padding: 16px 8px 10px;
+  border: 1px solid #d5ddd4;
+  border-radius: 12px;
+  background: #fff;
+  color: #0b352e;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 10px;
+  text-align: center;
+}
+.shop-card strong {
+  font-size: 13px;
+}
+.shop-card.is-active {
+  background: var(--grass);
+  border-color: #b7d63a;
+  color: #13200a;
+}
+.shop-card.is-locked {
+  opacity: 0.7;
+  cursor: not-allowed;
+  background: #eef2ee;
+}
+.shop-free,
+.shop-lock {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.shop-free { color: #3d6a18; }
+.shop-lock { color: #6a4a18; }
+.shop-card.is-active .shop-free { color: #31440f; }
 .shop-ball-white { background: #f4f7ea; }
 .shop-ball-ember { background: #ff8a3a; }
 .lobby-sheet .cpu-level-btn {
@@ -469,6 +528,9 @@ button:not(:disabled):active { translate: 0 1px; }
   .shop-paddle::after { left: 6px; right: 6px; bottom: -6px; height: 8px; }
   .shop-ball { width: 18px; height: 18px; }
   .play-menu .presence { margin-bottom: 6px; }
+  .lobby-top-left { gap: 6px; }
+  .lobby:has(#shop-panel:not([hidden])) .lobby-mode { display: none; }
+  #shop-panel { max-height: calc(100dvh - 156px); }
 }
 .presence {
   display: flex;
@@ -582,6 +644,7 @@ button:not(:disabled):active { translate: 0 1px; }
 }
 .settings-overlay .settings-match .view-switch button,
 .settings-overlay .settings-match .sound-btn,
+.settings-overlay .settings-sound .sound-btn,
 .settings-overlay .settings-actions button,
 .settings-overlay .settings-choice button,
 .settings-overlay .ghost-btn {
@@ -645,6 +708,7 @@ button:not(:disabled):active { translate: 0 1px; }
   .presence { font-size: 12px; }
   .play-menu .presence { justify-content: start; }
   .profile-chip { padding: 4px 8px 4px 4px; gap: 6px; }
+  .lobby-top-left,
   .lobby-top-actions { gap: 6px; }
   .lobby-icon-btn { width: 40px; height: 40px; }
   .lobby-icon-btn svg { width: 18px; height: 18px; }

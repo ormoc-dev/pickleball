@@ -1,17 +1,19 @@
 import { createControls } from "./controls.js?v=3";
-import { createGame } from "./game.js?v=9";
+import { createGame } from "./game.js?v=11";
 import {
+  ballCatalog,
   loadBall,
   loadMap,
   loadPaddle,
+  paddleCatalog,
   saveBall,
   saveMap,
   savePaddle,
-} from "./gear.js";
+} from "./gear.js?v=2";
 import { cancelFindMatch, findMatch, watchOnlineCount } from "./matchmaking.js";
 import { createStudio } from "./studio.js";
 import { setupPwaInstall } from "./pwa.js?v=2";
-import { sfx } from "./audio.js?v=9";
+import { sfx } from "./audio.js?v=10";
 import { createTouchLayout } from "./touch-layout.js?v=3";
 import { physicalSize } from "./viewport.js";
 import {
@@ -35,7 +37,7 @@ const findMatchBtn = document.getElementById("find-match-btn");
 const modeBtn = document.getElementById("mode-btn");
 const shopBtn = document.getElementById("shop-btn");
 const modePanel = document.getElementById("mode-panel");
-const shopPanel = document.getElementById("shop-panel");
+const shopOverlay = document.getElementById("shop-overlay");
 const searchCancelBtn = document.getElementById("search-cancel-btn");
 const searchRetryBtn = document.getElementById("search-retry-btn");
 const searchHomeBtn = document.getElementById("search-home-btn");
@@ -52,6 +54,7 @@ const rivalRoleEl = document.getElementById("rival-role");
 const rivalNameEl = document.getElementById("rival-name");
 const rivalPointsEl = document.getElementById("rival-points");
 const statusEl = document.getElementById("status");
+const matchCountEl = document.getElementById("match-count");
 const hintEl = document.getElementById("hint");
 const skillEl = document.getElementById("skill");
 const smashBtn = document.getElementById("smash-btn");
@@ -422,6 +425,19 @@ const game = createGame({
   onStatus(text) {
     statusEl.textContent = text;
   },
+  onCount(value) {
+    if (!matchCountEl) return;
+    if (!value) {
+      matchCountEl.hidden = true;
+      matchCountEl.classList.remove("is-pop");
+      return;
+    }
+    matchCountEl.hidden = false;
+    matchCountEl.textContent = String(value);
+    matchCountEl.classList.remove("is-pop");
+    void matchCountEl.offsetWidth;
+    matchCountEl.classList.add("is-pop");
+  },
   onSkill(info) {
     const text = typeof info === "string" ? info : info?.text || "Smash ready";
     const cooldown = typeof info === "object" ? Number(info.cooldown) || 0 : 0;
@@ -440,6 +456,7 @@ const game = createGame({
     renderScore(youScore, rivalScore);
   },
   onWin(youWon, you, rival) {
+    if (matchCountEl) matchCountEl.hidden = true;
     document.body.classList.remove("is-playing");
     hud.hidden = true;
     touchControls.hidden = true;
@@ -539,9 +556,95 @@ function beginCpuMatch(difficulty = "hard") {
 
 function closeLobbySheets() {
   if (modePanel) modePanel.hidden = true;
-  if (shopPanel) shopPanel.hidden = true;
   modeBtn?.setAttribute("aria-expanded", "false");
+}
+
+function cssHex(color) {
+  return `#${(color ?? 0).toString(16).padStart(6, "0")}`;
+}
+
+function shopCard(item, kind) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `shop-card${item.locked ? " is-locked" : ""}`;
+  button.dataset[kind] = item.id;
+  button.disabled = !!item.locked;
+  button.setAttribute("aria-pressed", "false");
+  if (item.locked) button.setAttribute("aria-disabled", "true");
+  const preview = document.createElement("span");
+  preview.setAttribute("aria-hidden", "true");
+  if (kind === "paddle") {
+    preview.className = "shop-paddle";
+    preview.style.setProperty("--paddle-face", item.face == null ? "#182334" : cssHex(item.face));
+    preview.style.setProperty("--paddle-accent", item.accent == null ? "#182334" : cssHex(item.accent));
+  } else {
+    preview.className = "shop-ball";
+    preview.style.setProperty("--ball-color", cssHex(item.color));
+  }
+  const name = document.createElement("strong");
+  name.textContent = item.name;
+  button.append(preview, name);
+  if (item.locked) {
+    const lock = document.createElement("span");
+    lock.className = "shop-lock";
+    lock.textContent = "Unavailable";
+    button.append(lock);
+  } else {
+    const free = document.createElement("span");
+    free.className = "shop-free";
+    free.textContent = "Free";
+    button.append(free);
+  }
+  return button;
+}
+
+function fillShopGrid(root, items, kind, locked) {
+  if (!root) return;
+  root.replaceChildren(...items.filter((item) => !!item.locked === locked).map((item) => shopCard(item, kind)));
+}
+
+function buildShopCatalog() {
+  fillShopGrid(document.getElementById("shop-free-paddles"), paddleCatalog(), "paddle", false);
+  fillShopGrid(document.getElementById("shop-special-paddles"), paddleCatalog(), "paddle", true);
+  fillShopGrid(document.getElementById("shop-free-balls"), ballCatalog(), "ball", false);
+  fillShopGrid(document.getElementById("shop-special-balls"), ballCatalog(), "ball", true);
+}
+
+function setShopTab(tab) {
+  const next = tab === "balls" ? "balls" : "paddles";
+  for (const button of document.querySelectorAll("[data-shop-tab]")) {
+    const on = button.dataset.shopTab === next;
+    button.classList.toggle("is-active", on);
+    if (on) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  for (const panel of document.querySelectorAll("[data-shop-panel]")) {
+    panel.hidden = panel.dataset.shopPanel !== next;
+  }
+  const title = document.getElementById("shop-section-title");
+  if (title) title.textContent = next === "balls" ? "Balls" : "Paddles";
+}
+
+function openShop() {
+  sfx.unlock();
+  sfx.ui();
+  closeLobbySheets();
+  if (!settingsOverlay.hidden) closeSettings();
+  setShopTab("paddles");
+  renderShopPanel();
+  shopOverlay.hidden = false;
+  document.body.classList.add("is-shop");
+  shopBtn?.setAttribute("aria-expanded", "true");
+  syncRotateHint();
+}
+
+function closeShop() {
+  if (!shopOverlay || shopOverlay.hidden) return;
+  shopOverlay.hidden = true;
+  document.body.classList.remove("is-shop");
   shopBtn?.setAttribute("aria-expanded", "false");
+  sfx.ui();
+  syncRotateHint();
 }
 
 function renderModePanel() {
@@ -557,12 +660,12 @@ function renderShopPanel() {
   const paddle = typeof game.getPaddle === "function" ? game.getPaddle() : loadPaddle();
   const ball = typeof game.getBall === "function" ? game.getBall() : loadBall();
   for (const button of document.querySelectorAll("[data-paddle]")) {
-    const on = button.dataset.paddle === paddle;
+    const on = !button.disabled && button.dataset.paddle === paddle;
     button.classList.toggle("is-active", on);
     button.setAttribute("aria-pressed", on ? "true" : "false");
   }
   for (const button of document.querySelectorAll("[data-ball]")) {
-    const on = button.dataset.ball === ball;
+    const on = !button.disabled && button.dataset.ball === ball;
     button.classList.toggle("is-active", on);
     button.setAttribute("aria-pressed", on ? "true" : "false");
   }
@@ -578,12 +681,8 @@ function toggleModePanel() {
 }
 
 function toggleShopPanel() {
-  const open = shopPanel.hidden;
-  closeLobbySheets();
-  if (!open) return;
-  renderShopPanel();
-  shopPanel.hidden = false;
-  shopBtn.setAttribute("aria-expanded", "true");
+  if (!shopOverlay || shopOverlay.hidden) openShop();
+  else closeShop();
 }
 
 function setSearchIdle() {
@@ -631,6 +730,7 @@ async function startFindMatch() {
   lobby.hidden = true;
   winOverlay.hidden = true;
   closeLobbySheets();
+  closeShop();
   searchOverlay.hidden = false;
   setSearchIdle();
   const result = await findMatch({
@@ -673,8 +773,6 @@ modeBtn.addEventListener("click", () => {
 });
 
 shopBtn.addEventListener("click", () => {
-  sfx.unlock();
-  sfx.ui();
   toggleShopPanel();
 });
 
@@ -687,23 +785,33 @@ for (const button of document.querySelectorAll("[data-map]")) {
   });
 }
 
-for (const button of document.querySelectorAll("[data-paddle]")) {
-  button.addEventListener("click", () => {
-    const paddle = savePaddle(button.dataset.paddle);
+shopOverlay?.addEventListener("click", (event) => {
+  const paddleBtn = event.target.closest("[data-paddle]");
+  if (paddleBtn && !paddleBtn.disabled) {
+    const paddle = savePaddle(paddleBtn.dataset.paddle);
     if (typeof game.setPaddle === "function") game.setPaddle(paddle);
     renderShopPanel();
     sfx.ui();
-  });
-}
-
-for (const button of document.querySelectorAll("[data-ball]")) {
-  button.addEventListener("click", () => {
-    const ball = saveBall(button.dataset.ball);
+    return;
+  }
+  const ballBtn = event.target.closest("[data-ball]");
+  if (ballBtn && !ballBtn.disabled) {
+    const ball = saveBall(ballBtn.dataset.ball);
     if (typeof game.setBall === "function") game.setBall(ball);
     renderShopPanel();
     sfx.ui();
+  }
+});
+
+for (const button of document.querySelectorAll("[data-shop-tab]")) {
+  button.addEventListener("click", () => {
+    sfx.ui();
+    setShopTab(button.dataset.shopTab);
   });
 }
+
+document.getElementById("shop-close-btn")?.addEventListener("click", closeShop);
+buildShopCatalog();
 
 for (const button of document.querySelectorAll(".cpu-level-btn")) {
   button.addEventListener("click", () => {
@@ -711,6 +819,7 @@ for (const button of document.querySelectorAll(".cpu-level-btn")) {
     sfx.unlock();
     sfx.ui();
     closeLobbySheets();
+    closeShop();
     beginCpuMatch(button.dataset.level);
   });
 }
@@ -879,17 +988,20 @@ function setSettingsTab(tab) {
     title.textContent =
       next === "touch"
         ? "Touch controls"
-        : next === "match"
-          ? "Match"
-          : next === "graphics"
-            ? "Graphics"
-            : "Camera";
+        : next === "sound"
+          ? "Sound"
+          : next === "match"
+            ? "Match"
+            : next === "graphics"
+              ? "Graphics"
+              : "Camera";
   }
 }
 
 function openSettings() {
   sfx.unlock();
   sfx.ui();
+  closeShop();
   const playing = document.body.classList.contains("is-playing");
   const matchTab = document.getElementById("settings-match-tab");
   if (matchTab) matchTab.hidden = !playing;

@@ -225,6 +225,10 @@ export const sfx = {
   ui() {
     tone({ freq: 620, duration: 0.06, type: "triangle", peak: 0.08 });
   },
+  count(step = 1) {
+    const freq = step >= 3 ? 740 : step === 2 ? 620 : 520;
+    tone({ freq, duration: 0.12, type: "triangle", peak: 0.14 });
+  },
   hit() {
     noise({ duration: 0.07, peak: 0.22, hp: 900, lp: 3800 });
     tone({ freq: 380, duration: 0.09, type: "triangle", peak: 0.16, slide: -140 });

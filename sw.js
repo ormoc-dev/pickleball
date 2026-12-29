@@ -1,4 +1,4 @@
-const CACHE = "pickle-court-v60";
+const CACHE = "pickle-court-v65";
 
 function basePath() {
   const path = self.location.pathname.replace(/\/sw\.js$/, "");
@@ -30,12 +30,12 @@ self.addEventListener("install", (event) => {
   const assets = [
     `${base}/`,
     `${base}/index.html`,
-    `${base}/src/styles/main.css?v=20`,
-    `${base}/src/styles/club.css?v=10`,
-    `${base}/src/main.js?v=23`,
-    `${base}/src/game.js?v=9`,
+    `${base}/src/styles/main.css?v=23`,
+    `${base}/src/styles/club.css?v=14`,
+    `${base}/src/main.js?v=26`,
+    `${base}/src/game.js?v=11`,
     `${base}/src/athlete.js?v=2`,
-    `${base}/src/gear.js`,
+    `${base}/src/gear.js?v=2`,
     `${base}/src/movement.js`,
     `${base}/src/crowd.js`,
     `${base}/src/trees.js`,
@@ -48,7 +48,7 @@ self.addEventListener("install", (event) => {
     `${base}/src/netplay.js`,
     `${base}/src/matchmaking.js`,
     `${base}/src/pwa.js?v=2`,
-    `${base}/src/audio.js?v=9`,
+    `${base}/src/audio.js?v=10`,
     `${base}/src/touch-layout.js?v=3`,
     `${base}/src/viewport.js`,
     `${base}/vendor/three.module.js`,
